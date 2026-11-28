@@ -109,6 +109,40 @@ impl SareDB {
             .get(&master_key_id.to_ascii_uppercase())
     }
 
+    /// Resolves a recipient id (short id or full fingerprint) to its full fingerprint
+    pub fn resolve_recipient_fingerprint(&self, recipient_id: &str) -> Option<&str> {
+        if let Some(recipient) = self.recipients.get(recipient_id) {
+            return Some(recipient.fullchain_fingerprint.as_str());
+        }
+
+        self.recipients
+            .values()
+            .find(|recipient| {
+                recipient
+                    .fullchain_fingerprint
+                    .eq_ignore_ascii_case(recipient_id)
+            })
+            .map(|recipient| recipient.fullchain_fingerprint.as_str())
+    }
+
+    /// Removes a recipient by short id or full fingerprint
+    pub fn remove_recipient(&mut self, recipient_id: &str) -> Option<SareDBRecipient> {
+        let key = if self.recipients.contains_key(recipient_id) {
+            recipient_id.to_owned()
+        } else {
+            self.recipients
+                .iter()
+                .find(|(_, recipient)| {
+                    recipient
+                        .fullchain_fingerprint
+                        .eq_ignore_ascii_case(recipient_id)
+                })
+                .map(|(key, _)| key.clone())?
+        };
+
+        self.recipients.remove(&key)
+    }
+
     /// Returns all recipients
     pub fn list_recipients(&self) -> &HashMap<String, SareDBRecipient> {
         &self.recipients

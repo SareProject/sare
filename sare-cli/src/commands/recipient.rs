@@ -111,7 +111,7 @@ impl RecipientCommand {
         let comment = common::get_confirmed_input(&format!(
             "{} Add any comment or additional information for this recipient: ",
             "📝".blue()
-        ));
+        ))?;
 
         let recipient = SareDBRecipient::new(&fullchain_fingerprint, Some(comment));
 
@@ -136,8 +136,9 @@ impl RecipientCommand {
 
     fn remove_recipient(&self, remove: &RemoveRecipient) -> Result<(), SareCLIError> {
         let mut sare_db = SareDB::import_from_json_file()?;
+        let removed_recipient = sare_db.remove_recipient(&remove.id);
 
-        if sare_db.recipients.remove(&remove.id).is_some() {
+        if removed_recipient.is_some() {
             println!("{} Recipient {} removed.", "🗑️".yellow(), remove.id.red());
         } else {
             println!(
@@ -150,9 +151,12 @@ impl RecipientCommand {
         sare_db.save_to_json_file()?;
 
         let sare_directory = prepare_sare_directory()?;
+        let recipient_fingerprint = removed_recipient
+            .map(|recipient| recipient.fullchain_fingerprint)
+            .unwrap_or_else(|| remove.id.to_ascii_uppercase());
         let recipient_file = sare_directory
             .join("recipients")
-            .join(format!("RECIPIENT_{}.pem", remove.id));
+            .join(format!("RECIPIENT_{recipient_fingerprint}.pem"));
 
         if recipient_file.exists() {
             fs::remove_file(recipient_file)?;

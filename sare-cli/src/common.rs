@@ -45,9 +45,8 @@ pub fn get_recipient_from_cli(
     recipient_id: &Option<String>,
 ) -> Result<SharedPublicKey, SareCLIError> {
     let sare_db = SareDB::import_from_json_file()?;
-    let recipients = sare_db.recipients;
 
-    if recipients.is_empty() {
+    if sare_db.recipients.is_empty() {
         println!(
             "{}",
             "⚠ No recipients found. Use `recipient add` command first.".yellow()
@@ -56,18 +55,21 @@ pub fn get_recipient_from_cli(
     }
 
     let recipient_id = if let Some(recipient_id) = recipient_id {
-        recipient_id.to_owned()
+        sare_db
+            .resolve_recipient_fingerprint(recipient_id)
+            .map(ToOwned::to_owned)
+            .unwrap_or_else(|| recipient_id.to_ascii_uppercase())
     } else {
         println!("{}", "No recipient specified. Choose from the list:".cyan());
 
-        let mut entries: Vec<_> = recipients.iter().collect();
+        let mut entries: Vec<_> = sare_db.recipients.iter().collect();
         entries.sort_by_key(|(k, _)| *k);
 
         for (idx, (_key, rec)) in entries.iter().enumerate() {
             println!("{}. {}", idx + 1, rec.fullchain_fingerprint);
         }
 
-        let index_input = get_confirmed_input("Enter recipient number: ");
+        let index_input = get_confirmed_input("Enter recipient number: ")?;
         let index: usize = index_input
             .parse()
             .map_err(|e: std::num::ParseIntError| SareCLIError::Unexpected(e.to_string()))?;
@@ -116,7 +118,7 @@ pub fn get_master_key_from_cli(masterkey_id: &Option<String>) -> Result<MasterKe
             println!("{}. {}", idx + 1, id);
         }
 
-        let index_input = get_confirmed_input("Enter master key number: ");
+        let index_input = get_confirmed_input("Enter master key number: ")?;
         let index: usize = index_input
             .parse()
             .map_err(|e: std::num::ParseIntError| SareCLIError::Unexpected(e.to_string()))?;
@@ -209,15 +211,24 @@ pub fn prepare_sare_directory() -> Result<PathBuf, SareCLIError> {
     Ok(sare_directory)
 }
 
-pub fn get_confirmed_input(prompt: &str) -> String {
+pub fn get_confirmed_input(prompt: &str) -> Result<String, SareCLIError> {
     loop {
         print!("{} ", prompt.cyan().bold());
         io::stdout().flush().unwrap();
 
         let mut input = String::new();
-        if io::stdin().read_line(&mut input).is_err() {
-            println!("{}", "❌ Error reading input. Try again.".red());
-            continue;
+        match io::stdin().read_line(&mut input) {
+            Ok(0) => {
+                println!();
+                return Err(SareCLIError::Unexpected(
+                    "input closed before a value was provided".into(),
+                ));
+            }
+            Ok(_) => {}
+            Err(_) => {
+                println!("{}", "❌ Error reading input. Try again.".red());
+                continue;
+            }
         }
 
         let input = input.trim().to_string();
@@ -225,13 +236,22 @@ pub fn get_confirmed_input(prompt: &str) -> String {
         io::stdout().flush().unwrap();
 
         let mut confirmation = String::new();
-        if io::stdin().read_line(&mut confirmation).is_err() {
-            println!("{}", "❌ Error reading confirmation.".red());
-            continue;
+        match io::stdin().read_line(&mut confirmation) {
+            Ok(0) => {
+                println!();
+                return Err(SareCLIError::Unexpected(
+                    "input closed before confirmation was provided".into(),
+                ));
+            }
+            Ok(_) => {}
+            Err(_) => {
+                println!("{}", "❌ Error reading confirmation.".red());
+                continue;
+            }
         }
 
         match confirmation.trim().to_lowercase().as_str() {
-            "y" => return input,
+            "y" => return Ok(input),
             "n" => println!("{}", "Let's try again.".yellow()),
             _ => println!("{}", "Invalid response. Enter 'y' or 'N'.".yellow()),
         }
