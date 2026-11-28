@@ -10,6 +10,7 @@ pub enum SareCLIError {
     Unexpected(String),
     SareLibError(SareError),
     JsonError(String),
+    InvalidSignature,
 }
 
 impl From<String> for SareCLIError {
@@ -73,6 +74,9 @@ impl fmt::Display for SareCLIError {
             }
             SareCLIError::JsonError(err) => {
                 write!(f, "📝 {} {}", "JSON Error:".blue().bold(), err.blue())
+            }
+            SareCLIError::InvalidSignature => {
+                write!(f, "{} {}", "❌".red().bold(), "Signature is INVALID".red())
             }
         }
     }

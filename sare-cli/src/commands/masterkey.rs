@@ -156,7 +156,7 @@ impl MasterkeyCommand {
             confirmation_string
         );
         let confirmed_input =
-            common::get_confirmed_input("Type the confirmation code (case sensitive): ");
+            common::get_confirmed_input("Type the confirmation code (case sensitive): ")?;
 
         if confirmation_string == confirmed_input {
             let sare_directory = common::prepare_sare_directory()?;
@@ -263,11 +263,11 @@ impl MasterkeyCommand {
         let fullchain_fingerprint = hex::encode_upper(masterkey.get_fullchain_public_fingerprint());
         let keyid = hex::encode_upper(masterkey.get_fullchain_private_fingerprint());
 
-        let issuer_name = common::get_confirmed_input("Full Name: ");
-        let issuer_email = common::get_confirmed_input("Email: ");
+        let issuer_name = common::get_confirmed_input("Full Name: ")?;
+        let issuer_email = common::get_confirmed_input("Email: ")?;
         let issuer = Issuer::new(issuer_name, issuer_email);
         let expiry_duration = common::human_readable_duration_to_timestamp(
-            &common::get_confirmed_input("Key is valid for? (e.g. 1y, 6m, 30d): "),
+            &common::get_confirmed_input("Key is valid for? (e.g. 1y, 6m, 30d): ")?,
         )?;
 
         let sare_directory = common::prepare_sare_directory()?;

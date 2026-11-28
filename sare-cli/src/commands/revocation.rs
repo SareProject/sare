@@ -84,8 +84,8 @@ impl RevocationCommand {
     fn new_revocation(&self, new: &NewRevocation) -> Result<(), SareCLIError> {
         let masterkey = common::get_master_key_from_cli(&new.masterkey_id)?;
 
-        let issuer_name = common::get_confirmed_input("Issuer Name: ");
-        let issuer_email = common::get_confirmed_input("Issuer Email: ");
+        let issuer_name = common::get_confirmed_input("Issuer Name: ")?;
+        let issuer_email = common::get_confirmed_input("Issuer Email: ")?;
         let issuer = Issuer {
             name: issuer_name,
             email: issuer_email,

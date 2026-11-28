@@ -81,18 +81,16 @@ impl SignatureCommand {
         let is_verified = Signing::verify_detached(&signature_header_format, &original_message)?;
 
         println!("{} Verifying signature...", "🔎".blue());
-
-        if is_verified {
-            println!("  {} Signature is VALID", "✅".green());
-        } else {
-            println!("  {} Signature is INVALID", "❌".red());
-        }
-
         println!(
             "  👤 Signed by: {}",
             hex::encode_upper(signature_format.fullchain_fingerprint).cyan()
         );
 
-        Ok(())
+        if is_verified {
+            println!("  {} Signature is VALID", "✅".green());
+            Ok(())
+        } else {
+            Err(SareCLIError::InvalidSignature)
+        }
     }
 }
