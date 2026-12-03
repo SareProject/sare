@@ -225,6 +225,9 @@ impl Decryptor {
         Ok(HeaderFormat::decode(&header_bytes)?)
     }
 
+    /// Stage plaintext in a private temporary file until the complete stream
+    /// is authenticated. The caller's output is untouched on authentication
+    /// failure, but an output I/O error may still leave a partial copy.
     pub fn decrypt_with_passphrase<R: Read, W: Write>(
         passphrase_bytes: SecretBox<[u8]>,
         mut encrypted_data: R,
@@ -259,12 +262,20 @@ impl Decryptor {
             .nonce
             .ok_or_else(|| SareError::Unexpected("Missing nonce".into()))?;
 
+        // Nothing reaches the caller until the complete stream, including its
+        // last block, has been authenticated
+        let mut plaintext = tempfile::tempfile()?;
         CoreDecryptor::new(encryption_key, nonce, algorithm)
-            .decrypt(&mut encrypted_data, &mut output)?;
+            .decrypt(&mut encrypted_data, &mut plaintext)?;
+        plaintext.rewind()?;
+        std::io::copy(&mut plaintext, &mut output)?;
 
         Ok(())
     }
 
+    /// Authenticate the complete file and signer identity before copying
+    /// plaintext to the caller. Temporary plaintext requires a trusted local
+    /// temporary directory; an output I/O error may leave a partial copy.
     pub fn decrypt_with_recipient<R: Read, W: Write>(
         &self,
         mut encrypted_data: R,
@@ -273,6 +284,12 @@ impl Decryptor {
         let header_bytes = HeaderFormat::separate_header(&mut encrypted_data)?;
         let header = HeaderFormat::decode(&header_bytes)?;
         let encryption_metadata = &header.metadata.encryption_metadata;
+
+        // Asymmetric files produced by this library are always signed,
+        // accepting an unsigned one would allow signature stripping
+        let signature = header.signature.as_ref().ok_or_else(|| {
+            SareError::Unexpected("Asymmetric file is missing its signature".into())
+        })?;
 
         if header.version > SARE_VERSION {
             return Err(SareError::Unexpected(format!(
@@ -315,8 +332,10 @@ impl Decryptor {
             .as_ref()
             .ok_or_else(|| SareError::Unexpected("Missing nonce".into()))?;
 
-        // The checksum of the plaintext is computed while the payload is decrypted
-        let mut checksum_writer = ChecksumWriter::new(&mut output);
+        // Stage the plaintext privately until both the stream and sender
+        // signature have been authenticated
+        let mut plaintext = tempfile::tempfile()?;
+        let mut checksum_writer = ChecksumWriter::new(&mut plaintext);
 
         CoreDecryptor::new(
             encryption_key,
@@ -325,24 +344,34 @@ impl Decryptor {
         )
         .decrypt(&mut encrypted_data, &mut checksum_writer)?;
 
-        if let Some(signature) = &header.signature {
-            // The signature covers the unsigned header and the plaintext checksum,
-            // both are rebuilt from the file and the decrypted payload
-            let unsigned_header_bytes = HeaderFormat::rebuild_unsigned_header(&header_bytes)?;
-            let signed_message =
-                merge_signed_message(&unsigned_header_bytes, &checksum_writer.checksum());
+        // The signature covers the unsigned header and the plaintext checksum,
+        // both are rebuilt from the file and the decrypted payload
+        let unsigned_header_bytes = HeaderFormat::rebuild_unsigned_header(&header_bytes)?;
+        let signed_message =
+            merge_signed_message(&unsigned_header_bytes, &checksum_writer.checksum());
 
-            let signature_header = SignatureHeaderFormat {
-                version: header.version,
-                signature: signature.clone(),
-            };
+        let signature_header = SignatureHeaderFormat {
+            version: header.version,
+            signature: signature.clone(),
+        };
 
-            if !signing::Signing::verify_detached(&signature_header, &signed_message)? {
-                return Err(SareError::Unexpected(
-                    "Signature of the file is invalid".into(),
-                ));
-            }
+        if !signing::Signing::verify_detached(&signature_header, &signed_message)? {
+            return Err(SareError::Unexpected(
+                "Signature of the file is invalid".into(),
+            ));
         }
+
+        let fullchain = signature.fullchain_public_key.as_ref().ok_or_else(|| {
+            SareError::Unexpected("Signature is missing the full-chain public key".into())
+        })?;
+        if fullchain.encryption_public_key.dh_public_key != kem_metadata.dh_sender_public_key {
+            return Err(SareError::Unexpected(
+                "Signature does not match the sender key".into(),
+            ));
+        }
+
+        plaintext.rewind()?;
+        std::io::copy(&mut plaintext, &mut output)?;
 
         Ok(header.signature)
     }

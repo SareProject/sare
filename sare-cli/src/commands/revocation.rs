@@ -1,4 +1,4 @@
-use std::fs::File;
+use std::io::Write;
 
 use argh::FromArgs;
 use colored::*;
@@ -97,7 +97,7 @@ impl RevocationCommand {
         let output_file = sare_directory
             .join("revocations")
             .join(format!("REVOC_{}.asc", fullchain_fingerprint));
-        let output = File::create(&output_file)?;
+        let mut output = tempfile::NamedTempFile::new_in(sare_directory.join("revocations"))?;
 
         println!(
             "{} Generating revocation certificate for MasterKey: {}",
@@ -106,11 +106,16 @@ impl RevocationCommand {
         );
 
         match new.reason {
-            RevocationReason::Compromised => Self::revocate_compromised(masterkey, issuer, output)?,
+            RevocationReason::Compromised => {
+                Self::revocate_compromised(masterkey, issuer, output.as_file_mut())?
+            }
             RevocationReason::NoReasonSpecified => {
-                Self::revocate_no_reason(masterkey, issuer, output)?
+                Self::revocate_no_reason(masterkey, issuer, output.as_file_mut())?
             }
         }
+
+        output.as_file().sync_all()?;
+        output.persist(&output_file).map_err(|err| err.error)?;
 
         println!(
             "{} Revocation certificate saved at {:?}",
@@ -126,10 +131,10 @@ impl RevocationCommand {
         Ok(())
     }
 
-    pub fn revocate_no_reason(
+    pub fn revocate_no_reason<W: Write>(
         masterkey: MasterKey,
         issuer: Issuer,
-        output: File,
+        output: W,
     ) -> Result<(), SareCLIError> {
         let revocation_certificate = Certificate::new_revocation(
             masterkey,
@@ -141,10 +146,10 @@ impl RevocationCommand {
         Ok(())
     }
 
-    pub fn revocate_compromised(
+    pub fn revocate_compromised<W: Write>(
         masterkey: MasterKey,
         issuer: Issuer,
-        output: File,
+        output: W,
     ) -> Result<(), SareCLIError> {
         let revocation_certificate = Certificate::new_revocation(
             masterkey,

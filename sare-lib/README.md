@@ -48,6 +48,14 @@ cargo add sare-lib
 
 ## Example Usage
 
+### Security and compatibility
+
+- New encrypted files, signatures, and certificates use format version 2. Signatures include the full-chain public key so verification can bind the signing keys to the displayed fingerprint. Version 1 signatures and certificates without this binding are rejected, as are unsigned asymmetric files. Version 1 passphrase-encrypted files remain readable within the KDF resource limits.
+- A valid signature identifies a key, not a trusted person. Compare its fingerprint with one obtained through a trusted channel, or use `Signing::verify_with_public_keys` with a known issuer's signing keys.
+- High-level decryption stages plaintext in a private temporary file and writes to the supplied output only after complete authentication. Use a trusted local temporary directory with sufficient space; temporary plaintext is not encrypted or securely erased. An output I/O failure can still leave a partial copy. The low-level `sare-core` decryptor instead releases authenticated frames as it processes them.
+- A core encryptor is single-use: encryption consumes it to prevent accidental key/nonce reuse.
+- The CLI refuses existing output paths, including symlinks, and publishes output only after success. Private directories use `0700` and sensitive files use `0600` on Unix.
+
 ### Encrypting and Decrypting Files
 
 #### Symmetric Encryption

@@ -18,3 +18,4 @@ categories = ["cryptography", "command-line-utilities", "development-tools"]
 [dependencies]
 sare-core = "0.2.1"
 secrecy = "0.10.3"
+tempfile = "3"

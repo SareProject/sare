@@ -1,7 +1,7 @@
 use std::{
     fs::{self, File},
     io::{self, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -15,6 +15,55 @@ use crate::{db::SareDB, error::SareCLIError};
 
 pub const DEFAULT_SARE_DIRECTORY: &str = ".sare";
 pub const DB_FILE: &str = "saredb.json";
+
+/// Keep new output private and leave existing paths untouched, even on failure
+pub struct AtomicOutput {
+    temporary: tempfile::NamedTempFile,
+    destination: PathBuf,
+}
+
+impl AtomicOutput {
+    pub fn new(destination: &Path) -> io::Result<Self> {
+        match fs::symlink_metadata(destination) {
+            Ok(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "Output already exists",
+                ));
+            }
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err),
+        }
+
+        let parent = destination
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+
+        Ok(Self {
+            temporary: tempfile::NamedTempFile::new_in(parent)?,
+            destination: destination.to_owned(),
+        })
+    }
+
+    pub fn file(&mut self) -> &mut File {
+        self.temporary.as_file_mut()
+    }
+
+    pub fn commit(self) -> io::Result<()> {
+        self.temporary.as_file().sync_all()?;
+        self.temporary
+            .persist_noclobber(&self.destination)
+            .map_err(|err| err.error)?;
+        Ok(())
+    }
+}
+
+pub fn write_private_file(path: &Path, data: &[u8]) -> io::Result<()> {
+    let mut output = AtomicOutput::new(path)?;
+    output.file().write_all(data)?;
+    output.commit()
+}
 
 pub fn random_confirmaton_string(len: usize) -> String {
     use rand::Rng;
@@ -186,17 +235,37 @@ pub fn read_cli_secret(prompt: impl ToString) -> Result<SecretString, String> {
 }
 
 pub fn create_directory(path: &PathBuf) -> Result<PathBuf, SareCLIError> {
-    if !path.exists() {
-        fs::create_dir(path)?;
-        log::debug!("Directory {} created", path.to_string_lossy());
-    } else {
-        log::debug!("Directory {} exists, skipping", path.to_string_lossy());
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+
+    match builder.create(path) {
+        Ok(()) => log::debug!("Directory {} created", path.to_string_lossy()),
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
+            let metadata = fs::symlink_metadata(path)?;
+            if !metadata.is_dir() || metadata.file_type().is_symlink() {
+                return Err(SareCLIError::Unexpected(
+                    "SARE directory must not be a symlink".into(),
+                ));
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+            }
+            log::debug!("Directory {} exists, skipping", path.to_string_lossy());
+        }
+        Err(err) => return Err(err.into()),
     }
     Ok(path.to_owned())
 }
 
 pub fn prepare_sare_directory() -> Result<PathBuf, SareCLIError> {
-    let home_directory = dirs::home_dir().unwrap_or_default();
+    let home_directory = dirs::home_dir()
+        .ok_or_else(|| SareCLIError::Unexpected("Home directory could not be found".into()))?;
     let sare_directory = create_directory(&home_directory.join(DEFAULT_SARE_DIRECTORY))?;
 
     for sub in ["private_keys", "public_keys", "revocations", "recipients"] {
@@ -255,5 +324,101 @@ pub fn get_confirmed_input(prompt: &str) -> Result<String, SareCLIError> {
             "n" => println!("{}", "Let's try again.".yellow()),
             _ => println!("{}", "Invalid response. Enter 'y' or 'N'.".yellow()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn output_is_only_published_on_commit() {
+        let directory = tempfile::tempdir().unwrap();
+        let destination = directory.path().join("output");
+
+        {
+            let mut output = AtomicOutput::new(&destination).unwrap();
+            output.file().write_all(b"partial plaintext").unwrap();
+            assert!(!destination.exists());
+        }
+        assert!(!destination.exists());
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
+
+        let mut output = AtomicOutput::new(&destination).unwrap();
+        output.file().write_all(b"authenticated plaintext").unwrap();
+        output.commit().unwrap();
+        assert_eq!(fs::read(destination).unwrap(), b"authenticated plaintext");
+    }
+
+    #[test]
+    fn existing_outputs_are_never_overwritten() {
+        let directory = tempfile::tempdir().unwrap();
+        let destination = directory.path().join("output");
+        fs::write(&destination, b"existing data").unwrap();
+        assert!(AtomicOutput::new(&destination).is_err());
+        assert_eq!(fs::read(destination).unwrap(), b"existing data");
+    }
+
+    #[test]
+    fn output_created_before_commit_is_not_overwritten() {
+        let directory = tempfile::tempdir().unwrap();
+        let destination = directory.path().join("output");
+        let mut output = AtomicOutput::new(&destination).unwrap();
+        output.file().write_all(b"new data").unwrap();
+        fs::write(&destination, b"existing data").unwrap();
+        assert!(output.commit().is_err());
+        assert_eq!(fs::read(destination).unwrap(), b"existing data");
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn private_paths_have_restrictive_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        let private_directory = directory.path().join("private");
+        create_directory(&private_directory).unwrap();
+        let destination = private_directory.join("secret");
+        write_private_file(&destination, b"secret").unwrap();
+
+        assert_eq!(
+            fs::metadata(&private_directory)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o700
+        );
+        assert_eq!(
+            fs::metadata(destination).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+
+        // Existing directories from older versions are tightened as well
+        fs::set_permissions(&private_directory, fs::Permissions::from_mode(0o755)).unwrap();
+        create_directory(&private_directory).unwrap();
+        assert_eq!(
+            fs::metadata(private_directory)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o700
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_outputs_and_private_directories_are_rejected() {
+        use std::os::unix::fs::symlink;
+
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("missing");
+        let link = directory.path().join("link");
+        symlink(&target, &link).unwrap();
+        assert!(AtomicOutput::new(&link).is_err());
+        assert!(create_directory(&link).is_err());
+        assert!(!target.exists());
     }
 }

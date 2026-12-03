@@ -9,7 +9,7 @@ pub use sare_core::kdf::PKDFAlgorithm;
 use sare_core::kdf::{KDF, PKDF};
 use sare_core::pem;
 pub use sare_core::seed::Seed;
-use secrecy::{ExposeSecret, SecretString, SecretBox};
+use secrecy::{ExposeSecret, SecretBox, SecretString};
 use std::io::{BufReader, Read, Write};
 
 use crate::SareError;
@@ -173,6 +173,12 @@ impl MasterKey {
         decoded_master_key_format: SecretKeyFormat,
         passphrase_bytes: Option<SecretBox<[u8]>>,
     ) -> Result<Self, SareError> {
+        if decoded_master_key_format.encryption_metadata.is_some() && passphrase_bytes.is_none() {
+            return Err(SareError::Unexpected(
+                "Passphrase is required for an encrypted master key".into(),
+            ));
+        }
+
         let hybrid_sign_algorithm = HybridSignAlgorithm {
             ec_algorithm: decoded_master_key_format.ec_algorithm,
             pq_algorithm: decoded_master_key_format.pq_algorithm,
@@ -193,6 +199,15 @@ impl MasterKey {
                         )
                     })?;
 
+                if !matches!(
+                    encryption_metadata.encryption_algorithm,
+                    EncryptionAlgorithm::AES256KW
+                ) {
+                    return Err(SareError::Unexpected(
+                        "Unsupported master key encryption algorithm".into(),
+                    ));
+                }
+
                 let pkdf_metadata = encryption_metadata.pkdf_metadata.ok_or_else(|| {
                     SareError::Unexpected("Missing PKDF metadata of the master key".into())
                 })?;
@@ -210,17 +225,27 @@ impl MasterKey {
                 let decrypted_master_seed =
                     keywrap.dewrap(&decoded_master_key_format.master_seed)?;
 
+                if decrypted_master_seed.expose_secret().len() != 128 {
+                    return Err(SareError::Unexpected("Invalid master seed length".into()));
+                }
+
                 Ok(MasterKey {
                     hybrid_sign_algorithm,
                     hybrid_kem_algorithm,
                     master_seed: Seed::new(decrypted_master_seed),
                 })
             }
-            None => Ok(MasterKey {
-                hybrid_sign_algorithm,
-                hybrid_kem_algorithm,
-                master_seed: Seed::new(decoded_master_key_format.master_seed),
-            }),
+            None => {
+                if decoded_master_key_format.master_seed.expose_secret().len() != 128 {
+                    return Err(SareError::Unexpected("Invalid master seed length".into()));
+                }
+
+                Ok(MasterKey {
+                    hybrid_sign_algorithm,
+                    hybrid_kem_algorithm,
+                    master_seed: Seed::new(decoded_master_key_format.master_seed),
+                })
+            }
         }
     }
 
@@ -270,7 +295,7 @@ impl MasterKey {
         Ok(())
     }
 
-    fn get_fullchain_public_key(&self) -> FullChainPublicKeyFormat {
+    pub fn get_fullchain_public_key(&self) -> FullChainPublicKeyFormat {
         let signature_public_key = self.get_signing_public_key();
         let encryption_public_key = self.get_encryption_public_key();
 

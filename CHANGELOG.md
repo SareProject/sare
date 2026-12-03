@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+### Security
+- Bind signature fingerprints to the full-chain public key and the keys that verify both signatures. Reject legacy signatures without this binding and unsigned asymmetric files; new files, signatures, and certificates use format version 2.
+- Consume core encryptors on use to prevent accidental AEAD nonce reuse, validate encryption nonce lengths, and check parallel frame-counter increments.
+- Stage decrypted plaintext in a private temporary file until the complete stream and sender signature are authenticated.
+- Reject malformed signature and public-key inputs without panicking, check inner header lengths without overflow, and enforce the header size and exact framing in direct decoding too.
+- Bound combined scrypt memory and work costs before deriving keys from untrusted parameters.
+- Reject encrypted master-key imports without a passphrase, invalid seed lengths, and unsupported master-key encryption algorithms.
+- Publish CLI encryption, decryption, and detached-signature outputs without overwriting existing paths. Failed operations no longer delete unrelated output files.
+- Create private Unix directories with `0700` permissions and sensitive files with `0600`, including temporary files. Tighten existing SARE directories and reject symlink directories.
+
+---
+
 ## [0.2.1] - 2026-11-10 - Improved encryption and decryption speed for large files
 
 ### Added
@@ -67,5 +81,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Headers are validated before parsing: bounded lengths, checked slice indexes and a 4MiB header cap instead of panics.
 - scrypt parameters read from a file are capped (log_n <= 20, r <= 1024, p <= 16) so a crafted file can not amplify the KDF cost without bound.
 - The confirmation code comes from `OsRng` with rejection sampling instead of a timestamp seeded LCG.
-
 

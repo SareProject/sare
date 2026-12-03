@@ -4,7 +4,7 @@ use argh::FromArgs;
 use colored::*;
 use sare_lib::{
     encryption::Encryptor,
-    keys::{self, MasterKey, SharedPublicKey, PKDFAlgorithm},
+    keys::{self, MasterKey, PKDFAlgorithm, SharedPublicKey},
 };
 use secrecy::{ExposeSecret, SecretBox};
 
@@ -64,7 +64,7 @@ impl EncryptCommand {
 
     fn asymmetric(&self, asym: &AsymmetricEncryption) -> Result<(), SareCLIError> {
         let mut input_file = File::open(&asym.input_file)?;
-        let mut output_file = File::create(&asym.output_file)?;
+        let mut output = common::AtomicOutput::new(&asym.output_file)?;
 
         let recipient: SharedPublicKey = common::get_recipient_from_cli(&asym.recipient)?;
         let masterkey: MasterKey = common::get_master_key_from_cli(&asym.masterkey_id)?;
@@ -74,10 +74,11 @@ impl EncryptCommand {
 
         encryptor.encrypt_with_recipient(
             &mut input_file,
-            &mut output_file,
+            output.file(),
             &recipient,
             keys::EncryptionAlgorithm::XCHACHA20POLY1305,
         )?;
+        output.commit()?;
 
         println!(
             "{} File successfully encrypted asymmetrically:\n  📄 Input: {:?}\n  🔏 Output: {:?}",
@@ -91,7 +92,7 @@ impl EncryptCommand {
 
     fn symmetric(&self, sym: &SymmetricEncryption) -> Result<(), SareCLIError> {
         let mut input_file = File::open(&sym.input_file)?;
-        let mut output_file = File::create(&sym.output_file)?;
+        let mut output = common::AtomicOutput::new(&sym.output_file)?;
 
         let passphrase = common::read_cli_secret("Enter passphrase for symmetric encryption: ")?;
         let passphrase_bytes: SecretBox<[u8]> =
@@ -116,10 +117,11 @@ impl EncryptCommand {
 
         Encryptor::encrypt_with_passphrase(
             &mut input_file,
-            &mut output_file,
+            output.file(),
             pkdf,
             keys::EncryptionAlgorithm::XCHACHA20POLY1305,
         )?;
+        output.commit()?;
 
         println!(
             "{} File successfully encrypted symmetrically:\n  📄 Input: {:?}\n  🔏 Output: {:?}",

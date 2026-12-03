@@ -323,14 +323,15 @@ impl MasterkeyCommand {
         let revocation_path_temp = temp_dir
             .join("revocations")
             .join(format!("REVOC_{fullchain_fingerprint}.asc"));
-        let revocation_file_temp = fs::File::create(&revocation_path_temp)?;
-        RevocationCommand::revocate_no_reason(masterkey.clone(), issuer, revocation_file_temp)?;
+        let mut revocation_output = common::AtomicOutput::new(&revocation_path_temp)?;
+        RevocationCommand::revocate_no_reason(masterkey.clone(), issuer, revocation_output.file())?;
+        revocation_output.commit()?;
 
         // write files to temp dir
         let master_path_temp = temp_dir
             .join("private_keys")
             .join(format!("MASTER_{keyid}.pem"));
-        fs::write(&master_path_temp, master_buffer.into_inner())?;
+        common::write_private_file(&master_path_temp, &master_buffer.into_inner())?;
 
         let public_path_temp = temp_dir
             .join("public_keys")

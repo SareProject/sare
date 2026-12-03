@@ -1,4 +1,4 @@
-use secrecy::{ExposeSecret, SecretString, SecretBox};
+use secrecy::{ExposeSecret, SecretBox, SecretString};
 use serde::{Deserialize, Serialize};
 
 use super::{EncodablePublic, EncodableSecret};
@@ -15,7 +15,7 @@ pub const SIGNATURE_PUBLIC_KEY_PEM_TAG: &str = "SARE SIGNATURE PUBLIC KEY";
 pub const ENCRYPTION_PUBLIC_KEY_PEM_TAG: &str = "SARE ENCRYPTION PUBLIC KEY";
 pub const MASTER_KEY_PEM_TAG: &str = "SARE MASTER KEY";
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct SignaturePublicKeyFormat {
     pub ec_algorithm: ECAlgorithm,
     pub pq_algorithm: PQAlgorithm,
@@ -40,7 +40,7 @@ impl EncodablePublic for SignaturePublicKeyFormat {
     }
 
     fn decode_bson(bson_data: &[u8]) -> Result<Self, FormatError> {
-        let public_key = bson::de::deserialize_from_slice::<SignaturePublicKeyFormat>(bson_data).unwrap();
+        let public_key = bson::de::deserialize_from_slice::<SignaturePublicKeyFormat>(bson_data)?;
         Ok(public_key)
     }
 
@@ -57,7 +57,7 @@ impl EncodablePublic for SignaturePublicKeyFormat {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct EncryptionPublicKeyFormat {
     pub dh_algorithm: DHAlgorithm,
     pub kem_algorithm: KEMAlgorithm,
@@ -82,7 +82,7 @@ impl EncodablePublic for EncryptionPublicKeyFormat {
     }
 
     fn decode_bson(bson_data: &[u8]) -> Result<Self, FormatError> {
-        let public_key = bson::de::deserialize_from_slice::<EncryptionPublicKeyFormat>(bson_data).unwrap();
+        let public_key = bson::de::deserialize_from_slice::<EncryptionPublicKeyFormat>(bson_data)?;
         Ok(public_key)
     }
 
@@ -99,7 +99,7 @@ impl EncodablePublic for EncryptionPublicKeyFormat {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct FullChainPublicKeyFormat {
     pub signature_public_key: SignaturePublicKeyFormat,
     pub encryption_public_key: EncryptionPublicKeyFormat,
@@ -111,7 +111,7 @@ impl EncodablePublic for FullChainPublicKeyFormat {
     }
 
     fn decode_bson(bson_data: &[u8]) -> Result<Self, FormatError> {
-        let public_key = bson::de::deserialize_from_slice::<FullChainPublicKeyFormat>(bson_data).unwrap();
+        let public_key = bson::de::deserialize_from_slice::<FullChainPublicKeyFormat>(bson_data)?;
         Ok(public_key)
     }
 
@@ -186,16 +186,14 @@ impl EncodableSecret for SecretKeyFormat {
     }
 
     fn decode_bson(bson_secretkey: &SecretBox<[u8]>) -> Result<Self, FormatError> {
-        let secret_key = bson::de::deserialize_from_slice::<SecretKeyFormat>(bson_secretkey.expose_secret());
+        let secret_key =
+            bson::de::deserialize_from_slice::<SecretKeyFormat>(bson_secretkey.expose_secret());
 
         Ok(secret_key?)
     }
 
     fn encode_pem(&self) -> SecretString {
-        let pem = pem::Pem::new(
-            MASTER_KEY_PEM_TAG,
-            self.encode_bson().expose_secret(),
-        );
+        let pem = pem::Pem::new(MASTER_KEY_PEM_TAG, self.encode_bson().expose_secret());
 
         SecretString::from(pem::encode(&pem))
     }

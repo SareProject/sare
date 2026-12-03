@@ -4,7 +4,7 @@ use crate::encryption::error::*;
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 
-use aes_kw::{aes::Aes256, InnerInit, KwpAes256};
+use aes_kw::{InnerInit, KwpAes256, aes::Aes256};
 use chacha20poly1305::KeyInit;
 use chacha20poly1305::XChaCha20Poly1305;
 use secrecy::{ExposeSecret, SecretBox};
@@ -132,8 +132,7 @@ fn read_chunk<R: Read>(data: &mut R, buffer: &mut [u8]) -> Result<usize, Encrypt
 }
 
 fn convert_input_key(input_key: &SecretBox<[u8]>) -> Result<[u8; 32], EncryptionError> {
-    <[u8; 32]>::try_from(input_key.expose_secret())
-        .map_err(|_| EncryptionError::InvalidKeyLength)
+    <[u8; 32]>::try_from(input_key.expose_secret()).map_err(|_| EncryptionError::InvalidKeyLength)
 }
 
 /// Number of worker threads the frames of a batch can be spread over
@@ -173,7 +172,10 @@ impl KeyWrap {
         Ok(output)
     }
 
-    pub fn dewrap(&self, wrapped_data: &SecretBox<[u8]>) -> Result<SecretBox<[u8]>, EncryptionError> {
+    pub fn dewrap(
+        &self,
+        wrapped_data: &SecretBox<[u8]>,
+    ) -> Result<SecretBox<[u8]>, EncryptionError> {
         let mut output: Vec<u8> = vec![0; wrapped_data.expose_secret().len().saturating_sub(8)];
 
         let input_key = <[u8; 32]>::try_from(self.input_key.expose_secret()).unwrap();
@@ -186,6 +188,19 @@ impl KeyWrap {
     }
 }
 
+/// A single-use encryptor, consuming it prevents reuse of its key and nonce.
+///
+/// ```compile_fail
+/// use sare_core::encryption::{EncryptionAlgorithm, Encryptor};
+/// use secrecy::SecretBox;
+///
+/// let encryptor = Encryptor::new(
+///     SecretBox::new(vec![0u8; 32].into()),
+///     EncryptionAlgorithm::XCHACHA20POLY1305,
+/// );
+/// encryptor.encrypt(&b"first"[..], Vec::new()).unwrap();
+/// encryptor.encrypt(&b"second"[..], Vec::new()).unwrap();
+/// ```
 pub struct Encryptor {
     input_key: SecretBox<[u8]>,
     pub nonce: Vec<u8>,
@@ -207,7 +222,7 @@ impl Encryptor {
     }
 
     pub fn encrypt<R: Read, W: Write>(
-        &self,
+        self,
         mut data: R,
         mut output: W,
     ) -> Result<(), EncryptionError> {
@@ -220,10 +235,13 @@ impl Encryptor {
     }
 
     pub fn encrypt_xchacha20poly1305<R: Read, W: Write>(
-        &self,
+        self,
         mut data: R,
         output: W,
     ) -> Result<(), EncryptionError> {
+        if self.nonce.len() != XCHACHA20POLY1305_NONCE_LEN {
+            return Err(EncryptionError::InvalidNonceLength);
+        }
         let input_key = convert_input_key(&self.input_key)?;
         let nonce = self.nonce.as_slice();
         let thread_count = available_thread_count();
@@ -336,7 +354,9 @@ fn encrypt_frames(
                 Ok(())
             }));
 
-            position += chunk_frames;
+            position = position
+                .checked_add(chunk_frames)
+                .ok_or(EncryptionError::Unexpected)?;
         }
 
         for worker in workers {
@@ -372,6 +392,9 @@ impl Decryptor {
         }
     }
 
+    /// Authenticate each frame before writing it. A later error can leave an
+    /// authenticated prefix in the output; use sare-lib for all-or-nothing
+    /// authentication of a complete file.
     pub fn decrypt<R: Read, W: Write>(
         &self,
         mut encrypted_data: R,
@@ -432,8 +455,7 @@ impl Decryptor {
             // A full frame is 2048 bytes of cipher text plus the 16 byte tag,
             // only a short frame can ever be the last chunk of the stream, a
             // stream that ends on a frame boundary is missing its last block
-            let tail =
-                &mut encrypted_batch[full_frames * FULL_FRAME_LEN..read_count];
+            let tail = &mut encrypted_batch[full_frames * FULL_FRAME_LEN..read_count];
             if tail.len() < AEAD_TAG_LEN {
                 return Err(aead::Error.into());
             }
@@ -477,7 +499,14 @@ fn decrypt_frames(
     if thread_count == 1 {
         for index in 0..frame_count {
             let frame_position = frame_position(first_position, index)?;
-            decrypt_frame(aead, nonce, frame_position, encrypted_batch, plain_batch, index)?;
+            decrypt_frame(
+                aead,
+                nonce,
+                frame_position,
+                encrypted_batch,
+                plain_batch,
+                index,
+            )?;
         }
 
         return Ok(());
@@ -500,13 +529,22 @@ fn decrypt_frames(
             workers.push(scope.spawn(move || -> Result<(), EncryptionError> {
                 for index in 0..(encrypted_chunk.len() / FULL_FRAME_LEN) {
                     let frame_position = frame_position(position, index)?;
-                    decrypt_frame(aead, nonce, frame_position, encrypted_chunk, plain_chunk, index)?;
+                    decrypt_frame(
+                        aead,
+                        nonce,
+                        frame_position,
+                        encrypted_chunk,
+                        plain_chunk,
+                        index,
+                    )?;
                 }
 
                 Ok(())
             }));
 
-            position += chunk_frames;
+            position = position
+                .checked_add(chunk_frames)
+                .ok_or(EncryptionError::Unexpected)?;
         }
 
         for worker in workers {
@@ -539,4 +577,51 @@ fn decrypt_frame(
     plain_batch[index * AEAD_BUFFER_LEN..(index + 1) * AEAD_BUFFER_LEN].copy_from_slice(chunk);
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalid_encryption_nonce_returns_an_error() {
+        let mut encryptor = Encryptor::new(
+            SecretBox::new(vec![0u8; 32].into()),
+            EncryptionAlgorithm::XCHACHA20POLY1305,
+        );
+        encryptor.nonce.clear();
+        assert!(encryptor.encrypt(&b"message"[..], Vec::new()).is_err());
+    }
+
+    #[test]
+    fn parallel_frame_counters_do_not_wrap() {
+        let aead = XChaCha20Poly1305::new(&[0u8; 32].into());
+        let nonce = [0u8; XCHACHA20POLY1305_NONCE_LEN];
+        let mut batch = vec![0u8; PARALLEL_MIN_FRAMES * AEAD_BUFFER_LEN];
+        let mut tags = vec![[0u8; AEAD_TAG_LEN]; PARALLEL_MIN_FRAMES];
+        let first_position = u32::MAX - (PARALLEL_MIN_FRAMES as u32 - 1);
+
+        assert!(encrypt_frames(&aead, &nonce, first_position, &mut batch, &mut tags, 2).is_err());
+
+        let mut encrypted_batch = vec![0u8; PARALLEL_MIN_FRAMES * FULL_FRAME_LEN];
+        for (index, frame) in encrypted_batch.chunks_exact_mut(FULL_FRAME_LEN).enumerate() {
+            let (chunk, tag) = frame.split_at_mut(AEAD_BUFFER_LEN);
+            let position = first_position + index as u32;
+            tag.copy_from_slice(
+                &stream::encrypt_next_detached(&aead, &nonce, position, chunk).unwrap(),
+            );
+        }
+
+        assert!(
+            decrypt_frames(
+                &aead,
+                &nonce,
+                first_position,
+                &mut encrypted_batch,
+                &mut batch,
+                2
+            )
+            .is_err()
+        );
+    }
 }

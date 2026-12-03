@@ -15,7 +15,7 @@ use sare_core::{
     hybrid_sign::error::HybridSignError, kdf::error::KDFError,
 };
 
-pub const SARE_VERSION: u32 = 1;
+pub const SARE_VERSION: u32 = 2;
 
 #[derive(Debug)]
 pub enum SareError {

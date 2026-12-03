@@ -12,7 +12,7 @@ use sha2::Digest;
 const ED25519_MAGIC_BYTES: [u8; 4] = [25, 85, 210, 14]; // 0xED25519 in LittleEndian
 const DILITHIUM3_MAGIC_BYTES: [u8; 4] = [211, 12, 0, 0]; // 0xCD3 in LittleEndian
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ECAlgorithm {
     Ed25519,
 }
@@ -137,7 +137,7 @@ impl<'a> ECSignature<'a> {
     }
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PQAlgorithm {
     Dilithium3,
 }
@@ -162,8 +162,9 @@ impl PQKeyPair {
             PQAlgorithm::Dilithium3 => {
                 let child_seed = seed.derive_32bytes_child_seed(Some(&DILITHIUM3_MAGIC_BYTES));
                 // The child seed is always exactly 32 bytes, generation can not fail
-                let keypair = dilithium::dilithium3::Keypair::generate(Some(child_seed.expose_secret()))
-                    .unwrap();
+                let keypair =
+                    dilithium::dilithium3::Keypair::generate(Some(child_seed.expose_secret()))
+                        .unwrap();
                 PQKeyPair {
                     public_key: keypair.public.to_bytes().to_vec(),
                     secret_key: SecretBox::new(keypair.secret.to_bytes().to_vec().into()),
