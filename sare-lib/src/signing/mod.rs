@@ -46,6 +46,7 @@ impl Signing {
             ec_signature,
             pq_signature,
             fullchain_fingerprint,
+            fullchain_public_key: Some(self.0.get_fullchain_public_key()),
         };
 
         SignatureHeaderFormat {
@@ -83,6 +84,22 @@ impl Signing {
             ))
         })?;
 
+        // A signed fingerprint is only a claim until it is bound to the keys
+        // that actually verify the signature
+        let fullchain = signature.fullchain_public_key.as_ref().ok_or_else(|| {
+            SareError::Unexpected("Signature is missing the full-chain public key".into())
+        })?;
+        let signing_public_key = &fullchain.signature_public_key;
+
+        if fullchain.calculate_fingerprint() != signature.fullchain_fingerprint
+            || signing_public_key.ec_public_key != signature.ec_public_key
+            || signing_public_key.pq_public_key != signature.pq_public_key
+            || signing_public_key.ec_algorithm != signature_metadata.ec_algorithm
+            || signing_public_key.pq_algorithm != signature_metadata.pq_algorithm
+        {
+            return Ok(false);
+        }
+
         let ec_valid = ECSignature::hash_and_verify(
             &signature_metadata.ec_algorithm,
             &signature.ec_public_key,
@@ -100,7 +117,8 @@ impl Signing {
         Ok(ec_valid && pq_valid)
     }
 
-    /// Verify a detached signature
+    /// Verify a detached signature and its full-chain fingerprint. A valid
+    /// signature proves possession of those keys, not trust in their owner.
     pub fn verify_detached(
         signature_header: &SignatureHeaderFormat,
         raw_message: &[u8],
@@ -108,38 +126,28 @@ impl Signing {
         Self::verify(signature_header, raw_message)
     }
 
-    /// Verify a signature with public keys of a known issuer instead of the
-    /// public keys embedded in the signature itself
+    /// Verify the signer identity and require the signing keys of a known issuer
     pub fn verify_with_public_keys(
         signature_header: &SignatureHeaderFormat,
         raw_message: &[u8],
         issuer_public_key: &SignaturePublicKeyFormat,
     ) -> Result<bool, SareError> {
         let signature = &signature_header.signature;
-        let merged_message =
-            Self::merge_message_with_fingerprint(raw_message, &signature.fullchain_fingerprint);
-
         let signature_metadata = signature.signature_metadata.as_ref().ok_or_else(|| {
             SareError::CoreError(sare_core::CoreErrorKind::HybridSign(
                 sare_core::hybrid_sign::error::HybridSignError::Unexpected,
             ))
         })?;
 
-        let ec_valid = ECSignature::hash_and_verify(
-            &signature_metadata.ec_algorithm,
-            &issuer_public_key.ec_public_key,
-            &merged_message,
-            &signature.ec_signature,
-        )?;
+        if signature.ec_public_key != issuer_public_key.ec_public_key
+            || signature.pq_public_key != issuer_public_key.pq_public_key
+            || signature_metadata.ec_algorithm != issuer_public_key.ec_algorithm
+            || signature_metadata.pq_algorithm != issuer_public_key.pq_algorithm
+        {
+            return Ok(false);
+        }
 
-        let pq_valid = PQSignature::hash_and_verify(
-            &signature_metadata.pq_algorithm,
-            &issuer_public_key.pq_public_key,
-            &merged_message,
-            &signature.pq_signature,
-        )?;
-
-        Ok(ec_valid && pq_valid)
+        Self::verify(signature_header, raw_message)
     }
 
     /// Verify an attached signature

@@ -77,6 +77,20 @@ impl HeaderFormat {
             .map_err(|_| FormatError::FailedToDecode(ErrSection::HEADER))
     }
 
+    fn read_length(header: &[u8], cursor: &mut usize) -> Result<usize, FormatError> {
+        let length = Self::read_u64(header, cursor)?;
+        let length = usize::try_from(length)
+            .map_err(|_| FormatError::InvalidHeader("Length exceeds the platform limit".into()))?;
+
+        if length > header.len().saturating_sub(*cursor) {
+            return Err(FormatError::InvalidHeader(
+                "Length exceeds the header".into(),
+            ));
+        }
+
+        Ok(length)
+    }
+
     pub fn encode(&self) -> Vec<u8> {
         let mut header: Vec<u8> = Vec::new();
         header.extend(MAGIC_BYTES);
@@ -110,39 +124,33 @@ impl HeaderFormat {
             return Err(FormatError::FailedToDecode(ErrSection::HEADER));
         }
 
-        let header_length = Self::read_u64(header, &mut cursor)?;
+        let header_length = Self::read_length(header, &mut cursor)?;
 
-        if header.len() < (MAGIC_BYTES.len() + 8 + header_length as usize) {
+        if header_length > MAX_HEADER_LEN || header_length != header.len() - cursor {
             return Err(FormatError::FailedToDecode(ErrSection::HEADER));
         }
 
         let version = Self::read_u32(header, &mut cursor)?;
-        let metadata_length = Self::read_u64(header, &mut cursor)? as usize;
-
-        if header.len() < cursor + metadata_length {
-            return Err(FormatError::InvalidHeader(
-                "Metadata length exceeds the header".into(),
-            ));
-        }
+        let metadata_length = Self::read_length(header, &mut cursor)?;
 
         let metadata_bson = &header[cursor..cursor + metadata_length];
         let metadata = HeaderMetadataFormat::decode(metadata_bson)?;
         cursor += metadata_length;
 
-        let signature_length = Self::read_u64(header, &mut cursor)? as usize;
+        let signature_length = Self::read_length(header, &mut cursor)?;
 
         let signature = if signature_length > 0 {
-            if header.len() < cursor + signature_length {
-                return Err(FormatError::InvalidHeader(
-                    "Signature length exceeds the header".into(),
-                ));
-            }
-
             let signature_bson = &header[cursor..cursor + signature_length];
             Some(SignatureFormat::decode_bson(signature_bson)?)
         } else {
             None
         };
+
+        if cursor + signature_length != header.len() {
+            return Err(FormatError::InvalidHeader(
+                "Trailing bytes in the header".into(),
+            ));
+        }
 
         Ok(HeaderFormat {
             version,
@@ -159,16 +167,16 @@ impl HeaderFormat {
 
         let mut len_buf = [0u8; 8];
         reader.read_exact(&mut len_buf)?;
-        let header_len = u64::from_le_bytes(len_buf) as usize;
+        let header_len = u64::from_le_bytes(len_buf);
 
-        if header_len > MAX_HEADER_LEN {
+        if header_len > MAX_HEADER_LEN as u64 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "Header length exceeds the maximum allowed size",
             ));
         }
 
-        let mut header_buf = vec![0u8; header_len];
+        let mut header_buf = vec![0u8; header_len as usize];
         reader.read_exact(&mut header_buf)?;
 
         reader.seek(SeekFrom::Start(pos))?; // rewind
@@ -187,16 +195,16 @@ impl HeaderFormat {
 
         let mut len_buf = [0u8; 8];
         reader.read_exact(&mut len_buf)?;
-        let header_len = u64::from_le_bytes(len_buf) as usize;
+        let header_len = u64::from_le_bytes(len_buf);
 
-        if header_len > MAX_HEADER_LEN {
+        if header_len > MAX_HEADER_LEN as u64 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "Header length exceeds the maximum allowed size",
             ));
         }
 
-        let mut header_buf = vec![0u8; header_len];
+        let mut header_buf = vec![0u8; header_len as usize];
         reader.read_exact(&mut header_buf)?;
 
         let mut full_header = Vec::with_capacity(magic.len() + len_buf.len() + header_buf.len());
@@ -216,6 +224,7 @@ impl HeaderFormat {
     /// Rebuild the header exactly as it was encoded without the signature,
     /// the signature itself is never covered by the signature
     pub fn rebuild_unsigned_header(header: &[u8]) -> Result<Vec<u8>, FormatError> {
+        Self::decode(header)?;
         let mut cursor = 0;
 
         if !Self::verify_magic_bytes(header, &mut cursor)? {
@@ -224,13 +233,7 @@ impl HeaderFormat {
 
         let _header_length = Self::read_u64(header, &mut cursor)?;
         let _version = Self::read_u32(header, &mut cursor)?;
-        let metadata_length = Self::read_u64(header, &mut cursor)? as usize;
-
-        if header.len() < cursor + metadata_length {
-            return Err(FormatError::InvalidHeader(
-                "Metadata length exceeds the header".into(),
-            ));
-        }
+        let metadata_length = Self::read_length(header, &mut cursor)?;
 
         // The unsigned header buffer ends right after the metadata,
         // the signature section is replaced by a zero length

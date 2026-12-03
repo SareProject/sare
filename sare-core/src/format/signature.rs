@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::format::EncodablePublic;
 use crate::format::error::{ErrSection, FormatError};
+use crate::format::keys::FullChainPublicKeyFormat;
 use crate::hybrid_sign::{ECAlgorithm, PQAlgorithm};
 use byteorder::{LittleEndian, ReadBytesExt};
 
@@ -26,6 +27,8 @@ pub struct SignatureFormat {
     pub ec_signature: Vec<u8>,
     pub pq_signature: Vec<u8>,
     pub fullchain_fingerprint: [u8; 32],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fullchain_public_key: Option<FullChainPublicKeyFormat>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -36,12 +39,22 @@ pub struct SignatureHeaderFormat {
 
 impl SignatureHeaderFormat {
     fn verify_magic_bytes(header: &[u8], cursor: &mut usize) -> Result<bool, FormatError> {
+        if header.len().saturating_sub(*cursor) < SIGNATURE_MAGIC_BYTE.len() {
+            return Err(FormatError::InvalidHeader(
+                "Signature header is too short".into(),
+            ));
+        }
         let magic_bytes = &header[*cursor..*cursor + SIGNATURE_MAGIC_BYTE.len()];
         *cursor += SIGNATURE_MAGIC_BYTE.len();
         Ok(magic_bytes == SIGNATURE_MAGIC_BYTE)
     }
 
     fn read_u32(header: &[u8], cursor: &mut usize) -> Result<u32, FormatError> {
+        if header.len().saturating_sub(*cursor) < 4 {
+            return Err(FormatError::InvalidHeader(
+                "Signature header is too short".into(),
+            ));
+        }
         let mut rdr = Cursor::new(&header[*cursor..*cursor + 4]);
         *cursor += 4;
         rdr.read_u32::<LittleEndian>()

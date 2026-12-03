@@ -91,12 +91,17 @@ pub enum PKDFAlgorithm {
 }
 
 impl PKDFAlgorithm {
-    /// The upper bounds are far above the recommended parameters but still cheap enough
-    /// that a crafted file can not tie up the machine for hours just by being opened
+    /// Bound the combined memory and CPU costs before processing untrusted parameters
     pub fn validate(&self) -> Result<(), KDFError> {
         match self {
             PKDFAlgorithm::Scrypt(log_n, r, p) => {
                 if *log_n > 20 || *r == 0 || *r > 1024 || *p == 0 || *p > 16 {
+                    return Err(KDFError::InvalidParams);
+                }
+
+                let memory_cost = 128u64 * u64::from(*r) * (1u64 << log_n);
+                let work_cost = memory_cost * u64::from(*p);
+                if memory_cost > 256 * 1024 * 1024 || work_cost > 2 * 1024 * 1024 * 1024 {
                     return Err(KDFError::InvalidParams);
                 }
                 Ok(())
@@ -204,5 +209,16 @@ mod tests {
         let output = pkdf.derive_key(10).unwrap();
 
         assert_eq!(SCRYPT_OUTPUT, output.expose_secret());
+    }
+
+    #[test]
+    fn scrypt_combined_costs_are_bounded() {
+        assert!(PKDFAlgorithm::Scrypt(17, 8, 12).validate().is_ok());
+        assert!(PKDFAlgorithm::Scrypt(20, 1024, 16).validate().is_err());
+        assert!(PKDFAlgorithm::Scrypt(20, 8, 1).validate().is_err());
+        assert!(PKDFAlgorithm::Scrypt(18, 8, 16).validate().is_err());
+        assert!(PKDFAlgorithm::Scrypt(255, 8, 1).validate().is_err());
+        assert!(PKDFAlgorithm::Scrypt(10, 0, 1).validate().is_err());
+        assert!(PKDFAlgorithm::Scrypt(10, 8, 0).validate().is_err());
     }
 }

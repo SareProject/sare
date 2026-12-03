@@ -68,28 +68,12 @@ fn asymmetric_roundtrip() {
 /// especially around the 2048 byte STREAM chunk boundary
 #[test]
 fn symmetric_roundtrip_chunk_boundaries() {
-    for size in [
-        0,
-        1,
-        100,
-        2047,
-        2048,
-        2049,
-        3000,
-        4096,
-        2064,
-        2065,
-        100_000,
-    ] {
+    for size in [0, 1, 100, 2047, 2048, 2049, 3000, 4096, 2064, 2065, 100_000] {
         let plaintext: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
         let passphrase = SecretBox::new(b"correct horse battery staple".to_vec().into());
 
         let mut encrypted = Cursor::new(Vec::new());
-        let pkdf = Encryptor::get_pkdf(
-            &passphrase,
-            TEST_PKDF_PARAMS,
-            1,
-        );
+        let pkdf = Encryptor::get_pkdf(&passphrase, TEST_PKDF_PARAMS, 1);
         Encryptor::encrypt_with_passphrase(
             Cursor::new(plaintext.clone()),
             &mut encrypted,
@@ -121,11 +105,7 @@ fn symmetric_wrong_passphrase_is_an_error() {
     let passphrase = SecretBox::new(b"correct horse battery staple".to_vec().into());
 
     let mut encrypted = Cursor::new(Vec::new());
-    let pkdf = Encryptor::get_pkdf(
-        &passphrase,
-        TEST_PKDF_PARAMS,
-        1,
-    );
+    let pkdf = Encryptor::get_pkdf(&passphrase, TEST_PKDF_PARAMS, 1);
     Encryptor::encrypt_with_passphrase(
         Cursor::new(b"secret contents".to_vec()),
         &mut encrypted,
@@ -203,13 +183,12 @@ fn tampered_signature_fails_decryption() {
     let mut tampered = encrypted.into_inner();
 
     // Flip a byte inside the signature BSON in the header
-    let header_len =
-        u64::from_le_bytes(tampered[9..17].try_into().unwrap()) as usize + 9 + 8 - 1;
+    let header_len = u64::from_le_bytes(tampered[9..17].try_into().unwrap()) as usize + 9 + 8 - 1;
     tampered[header_len] ^= 0xff;
 
     let mut decrypted = Cursor::new(Vec::new());
-    let result = Decryptor::new(recipient)
-        .decrypt_with_recipient(Cursor::new(tampered), &mut decrypted);
+    let result =
+        Decryptor::new(recipient).decrypt_with_recipient(Cursor::new(tampered), &mut decrypted);
 
     assert!(
         result.is_err(),
@@ -248,8 +227,8 @@ fn tampered_header_fails_decryption() {
     tampered[bson_value_index] ^= 0xff;
 
     let mut decrypted = Cursor::new(Vec::new());
-    let result = Decryptor::new(recipient)
-        .decrypt_with_recipient(Cursor::new(tampered), &mut decrypted);
+    let result =
+        Decryptor::new(recipient).decrypt_with_recipient(Cursor::new(tampered), &mut decrypted);
 
     assert!(
         result.is_err(),
@@ -263,11 +242,7 @@ fn corrupted_header_is_an_error() {
     let passphrase = SecretBox::new(b"correct horse battery staple".to_vec().into());
 
     let mut encrypted = Cursor::new(Vec::new());
-    let pkdf = Encryptor::get_pkdf(
-        &passphrase,
-        TEST_PKDF_PARAMS,
-        1,
-    );
+    let pkdf = Encryptor::get_pkdf(&passphrase, TEST_PKDF_PARAMS, 1);
     Encryptor::encrypt_with_passphrase(
         Cursor::new(b"secret contents".to_vec()),
         &mut encrypted,
@@ -315,11 +290,7 @@ fn exaggerated_kdf_parameters_are_rejected() {
     let passphrase = SecretBox::new(b"passphrase".to_vec().into());
 
     let mut encrypted = Cursor::new(Vec::new());
-    let pkdf = Encryptor::get_pkdf(
-        &passphrase,
-        TEST_PKDF_PARAMS,
-        1,
-    );
+    let pkdf = Encryptor::get_pkdf(&passphrase, TEST_PKDF_PARAMS, 1);
     Encryptor::encrypt_with_passphrase(
         Cursor::new(b"secret contents".to_vec()),
         &mut encrypted,
@@ -341,15 +312,22 @@ fn exaggerated_kdf_parameters_are_rejected() {
     let params_index = scrypt_index + 6 + 1;
     let (log_n, r, p) = (
         amplified[params_index],
-        i32::from_le_bytes(amplified[params_index + 1..params_index + 5].try_into().unwrap()),
-        i32::from_le_bytes(amplified[params_index + 5..params_index + 9].try_into().unwrap()),
+        i32::from_le_bytes(
+            amplified[params_index + 1..params_index + 5]
+                .try_into()
+                .unwrap(),
+        ),
+        i32::from_le_bytes(
+            amplified[params_index + 5..params_index + 9]
+                .try_into()
+                .unwrap(),
+        ),
     );
 
     // Keep the recommended log_n and r, blow up p
     amplified[params_index] = log_n;
     amplified[params_index + 1..params_index + 5].copy_from_slice(&r.to_le_bytes());
-    amplified[params_index + 5..params_index + 9]
-        .copy_from_slice(&300_000i32.to_le_bytes());
+    amplified[params_index + 5..params_index + 9].copy_from_slice(&300_000i32.to_le_bytes());
     let _ = p;
 
     let mut decrypted = Cursor::new(Vec::new());
@@ -371,12 +349,7 @@ fn validation_certificate_can_not_be_self_signed() {
     let masterkey = generate_masterkey();
     let issuer = Issuer::new("Zola Gonano".to_string(), "zola@example.com".to_string());
 
-    let result = Certificate::new_validation(
-        masterkey.clone(),
-        &masterkey,
-        None,
-        &issuer,
-    );
+    let result = Certificate::new_validation(masterkey.clone(), &masterkey, None, &issuer);
 
     assert!(result.is_err());
 }
@@ -387,7 +360,10 @@ fn validation_certificate_can_not_be_self_signed() {
 fn mallorys_self_signed_certificate_does_not_verify() {
     let mallory = generate_masterkey();
     let trusted_issuer = generate_masterkey();
-    let issuer = Issuer::new("Trusted Party".to_string(), "issuer@example.com".to_string());
+    let issuer = Issuer::new(
+        "Trusted Party".to_string(),
+        "issuer@example.com".to_string(),
+    );
 
     // Mallory signs a validation certificate with her own key
     let mallory_masterkey = mallory.clone();
@@ -452,8 +428,322 @@ fn masterkey_import_roundtrip() {
     masterkey.export(None, &mut exported).unwrap();
 
     let secret_key_format = MasterKey::decode_pem(Cursor::new(exported.into_inner())).unwrap();
-    let result =
-        MasterKey::import(secret_key_format, Some(SecretBox::new(b"passphrase".to_vec().into())));
+    let result = MasterKey::import(
+        secret_key_format,
+        Some(SecretBox::new(b"passphrase".to_vec().into())),
+    );
 
     assert!(result.is_err());
+}
+
+#[test]
+fn signature_identity_is_bound_to_the_fullchain() {
+    use sare_core::hybrid_sign::{ECSignature, PQSignature};
+    use sare_lib::signing::Signing;
+
+    let attacker = generate_masterkey();
+    let victim = generate_masterkey();
+    let message = b"a message signed by the attacker";
+    let mut forged = Signing::new(attacker.clone()).sign_detached(message);
+    assert!(Signing::verify_detached(&forged, message).unwrap());
+
+    // Both signatures are valid under the attacker's keys, even though the
+    // fingerprint claims another identity
+    forged.signature.fullchain_fingerprint = victim.get_fullchain_public_fingerprint();
+    let merged_message = [message.as_slice(), &forged.signature.fullchain_fingerprint].concat();
+    let (ec_keypair, pq_keypair) = attacker.get_signing_keypair();
+    forged.signature.ec_signature = ECSignature::new(&ec_keypair).hash_and_sign(&merged_message);
+    forged.signature.pq_signature = PQSignature::new(&pq_keypair).hash_and_sign(&merged_message);
+    assert!(!Signing::verify_detached(&forged, message).unwrap());
+
+    // Replacing the fullchain too must not bypass the signing-key comparison
+    forged.signature.fullchain_public_key = Some(victim.get_fullchain_public_key());
+    assert!(!Signing::verify_detached(&forged, message).unwrap());
+    assert!(
+        !Signing::verify_with_public_keys(&forged, message, &victim.get_signing_public_key())
+            .unwrap()
+    );
+}
+
+#[test]
+fn legacy_signatures_without_a_fullchain_are_rejected() {
+    use sare_lib::signing::Signing;
+
+    let mut signature = Signing::new(generate_masterkey()).sign_detached(b"message");
+    signature.signature.fullchain_public_key = None;
+    assert!(Signing::verify_detached(&signature, b"message").is_err());
+}
+
+#[test]
+fn known_issuer_verification_checks_version_and_identity() {
+    use sare_lib::signing::Signing;
+
+    let issuer = generate_masterkey();
+    let public_key = issuer.get_signing_public_key();
+    let mut signature = Signing::new(issuer).sign_detached(b"message");
+    assert!(Signing::verify_with_public_keys(&signature, b"message", &public_key).unwrap());
+    signature.version = sare_lib::SARE_VERSION + 1;
+    assert!(Signing::verify_with_public_keys(&signature, b"message", &public_key).is_err());
+}
+
+#[test]
+fn malformed_public_keys_and_signatures_return_errors() {
+    use sare_lib::{
+        format::signature::SignatureHeaderFormat,
+        keys::{
+            EncodablePublic, EncryptionPublicKeyFormat, FullChainPublicKeyFormat,
+            SignaturePublicKeyFormat,
+        },
+    };
+
+    for length in 0..12 {
+        let mut data = b"SARESIGN".to_vec();
+        data.resize(length, 0);
+        assert!(SignatureHeaderFormat::decode_with_magic_byte(&data).is_err());
+    }
+
+    for data in [&b""[..], &b"not BSON"[..], &b"\x05\x00\x00\x00\x00"[..]] {
+        assert!(SignaturePublicKeyFormat::decode_bson(data).is_err());
+        assert!(EncryptionPublicKeyFormat::decode_bson(data).is_err());
+        assert!(FullChainPublicKeyFormat::decode_bson(data).is_err());
+    }
+}
+
+#[test]
+fn overflowing_inner_header_lengths_return_errors() {
+    use sare_lib::format::header::HeaderFormat;
+
+    let passphrase = SecretBox::new(b"passphrase".to_vec().into());
+    let pkdf = Encryptor::get_pkdf(&passphrase, TEST_PKDF_PARAMS, 1);
+    let mut encrypted = Vec::new();
+    Encryptor::encrypt_with_passphrase(
+        &b"contents"[..],
+        &mut encrypted,
+        pkdf,
+        sare_lib::keys::EncryptionAlgorithm::XCHACHA20POLY1305,
+    )
+    .unwrap();
+    let mut reader = Cursor::new(encrypted);
+    let header = HeaderFormat::separate_header(&mut reader).unwrap();
+
+    for length in [u64::MAX, u64::MAX - 20, 4 * 1024 * 1024] {
+        let mut malformed = header.clone();
+        malformed[21..29].copy_from_slice(&length.to_le_bytes());
+        assert!(HeaderFormat::decode(&malformed).is_err());
+        assert!(HeaderFormat::rebuild_unsigned_header(&malformed).is_err());
+    }
+
+    let decoded = HeaderFormat::decode(&header).unwrap();
+    let signature_offset = 29 + decoded.metadata.encode().len();
+    let mut malformed = header;
+    malformed[signature_offset..signature_offset + 8].copy_from_slice(&u64::MAX.to_le_bytes());
+    assert!(HeaderFormat::decode(&malformed).is_err());
+}
+
+#[test]
+fn asymmetric_authentication_failure_never_writes_plaintext() {
+    use sare_lib::format::header::HeaderFormat;
+
+    let sender = generate_masterkey();
+    let recipient = generate_masterkey();
+    let mut encrypted = Vec::new();
+    Encryptor::new(sender)
+        .encrypt_with_recipient(
+            Cursor::new(vec![42u8; 4097]),
+            &mut encrypted,
+            &shared_public_key(&recipient),
+            sare_lib::keys::EncryptionAlgorithm::XCHACHA20POLY1305,
+        )
+        .unwrap();
+    let mut reader = Cursor::new(&encrypted);
+    let header_bytes = HeaderFormat::separate_header(&mut reader).unwrap();
+    let payload = &encrypted[header_bytes.len()..];
+
+    for strip_signature in [false, true] {
+        let mut header = HeaderFormat::decode(&header_bytes).unwrap();
+        if strip_signature {
+            header.signature = None;
+        } else {
+            header.signature.as_mut().unwrap().ec_signature[0] ^= 1;
+        }
+        let mut modified = header.encode();
+        modified.extend_from_slice(payload);
+        let mut output = b"existing data".to_vec();
+        let result = Decryptor::new(recipient.clone())
+            .decrypt_with_recipient(Cursor::new(modified), &mut output);
+        assert!(result.is_err());
+        assert_eq!(output, b"existing data");
+    }
+}
+
+#[test]
+fn symmetric_truncation_never_writes_plaintext() {
+    let passphrase = SecretBox::new(b"passphrase".to_vec().into());
+    let pkdf = Encryptor::get_pkdf(&passphrase, TEST_PKDF_PARAMS, 1);
+    let mut encrypted = Vec::new();
+    Encryptor::encrypt_with_passphrase(
+        Cursor::new(vec![42u8; 4096]),
+        &mut encrypted,
+        pkdf,
+        sare_lib::keys::EncryptionAlgorithm::XCHACHA20POLY1305,
+    )
+    .unwrap();
+
+    // Remove the empty last frame, leaving valid full frames before EOF
+    encrypted.truncate(encrypted.len() - 16);
+    let mut output = b"existing data".to_vec();
+    assert!(
+        Decryptor::decrypt_with_passphrase(
+            SecretBox::new(b"passphrase".to_vec().into()),
+            Cursor::new(encrypted),
+            &mut output,
+        )
+        .is_err()
+    );
+    assert_eq!(output, b"existing data");
+}
+
+#[test]
+fn masterkey_import_requires_a_passphrase_and_valid_seed_length() {
+    use sare_core::kdf::{KDF, PKDF};
+    use sare_lib::keys::{
+        EncryptionAlgorithm, EncryptionMetadataFormat, KeyWrap, PKDFMetadataFormat,
+    };
+
+    let masterkey = generate_masterkey();
+    let mut exported = Vec::new();
+    masterkey.export(None, &mut exported).unwrap();
+    let passphrase = SecretBox::new(b"passphrase".to_vec().into());
+
+    for seed_length in [0, 120, 128] {
+        let mut decoded = MasterKey::decode_pem(Cursor::new(&exported)).unwrap();
+        if seed_length != 128 {
+            decoded.master_seed = SecretBox::new(vec![0u8; seed_length].into());
+        }
+        if seed_length == 0 {
+            assert!(MasterKey::import(decoded, None).is_err());
+            continue;
+        }
+
+        let salt = PKDF::generate_salt();
+        let pkdf = PKDF::new(&passphrase, salt.clone(), TEST_PKDF_PARAMS);
+        let wrapped = KeyWrap::new(pkdf.derive_key(32).unwrap())
+            .unwrap()
+            .wrap(&decoded.master_seed)
+            .unwrap();
+        decoded.master_seed = SecretBox::new(wrapped.into());
+        decoded.encryption_metadata = Some(EncryptionMetadataFormat {
+            encryption_algorithm: EncryptionAlgorithm::AES256KW,
+            nonce: None,
+            kem_metadata: None,
+            pkdf_metadata: Some(PKDFMetadataFormat {
+                pkdf_salt: salt,
+                pkdf_algorithm: TEST_PKDF_PARAMS,
+            }),
+        });
+
+        if seed_length == 128 {
+            // The missing-passphrase path must reject the encrypted seed,
+            // not silently derive a new identity from its ciphertext
+            let mut duplicate = Vec::new();
+            use sare_lib::keys::EncodableSecret;
+            use secrecy::ExposeSecret;
+            duplicate.extend_from_slice(decoded.encode_pem().expose_secret().as_bytes());
+            assert!(
+                MasterKey::import(MasterKey::decode_pem(Cursor::new(duplicate)).unwrap(), None)
+                    .is_err()
+            );
+        }
+
+        let result =
+            MasterKey::import(decoded, Some(SecretBox::new(b"passphrase".to_vec().into())));
+        if seed_length == 128 {
+            assert_eq!(
+                result.unwrap().get_fullchain_public_fingerprint(),
+                masterkey.get_fullchain_public_fingerprint()
+            );
+        } else {
+            assert!(result.is_err());
+        }
+    }
+}
+
+#[test]
+fn symmetric_roundtrip_across_parallel_batches() {
+    let plaintext: Vec<u8> = (0..4 * 1024 * 1024 + 13)
+        .map(|index| (index % 251) as u8)
+        .collect();
+    let passphrase = SecretBox::new(b"passphrase".to_vec().into());
+    let pkdf = Encryptor::get_pkdf(&passphrase, TEST_PKDF_PARAMS, 1);
+    let mut encrypted = Vec::new();
+    Encryptor::encrypt_with_passphrase(
+        Cursor::new(&plaintext),
+        &mut encrypted,
+        pkdf,
+        sare_lib::keys::EncryptionAlgorithm::XCHACHA20POLY1305,
+    )
+    .unwrap();
+    let mut output = Vec::new();
+    Decryptor::decrypt_with_passphrase(
+        SecretBox::new(b"passphrase".to_vec().into()),
+        Cursor::new(encrypted),
+        &mut output,
+    )
+    .unwrap();
+    assert_eq!(output, plaintext);
+}
+
+#[test]
+fn validation_certificate_verifies_with_its_known_issuer() {
+    let issuer_key = generate_masterkey();
+    let subject_key = generate_masterkey();
+    let issuer = Issuer::new("Issuer".into(), "issuer@example.com".into());
+    let certificate =
+        Certificate::new_validation(issuer_key.clone(), &subject_key, Some(200), &issuer).unwrap();
+    let mut exported = Vec::new();
+    certificate.export(&mut exported).unwrap();
+    let imported = Certificate::import(Cursor::new(exported)).unwrap();
+    assert!(
+        imported
+            .verify_with_issuer(&issuer_key.get_signing_public_key(), 100)
+            .unwrap()
+    );
+    assert!(
+        !imported
+            .verify_with_issuer(&issuer_key.get_signing_public_key(), 201)
+            .unwrap()
+    );
+    assert_eq!(
+        imported.get_subject_fingerprint(),
+        Some(&subject_key.get_fullchain_public_fingerprint())
+    );
+}
+
+#[test]
+fn version_one_symmetric_files_remain_readable() {
+    use sare_lib::format::header::HeaderFormat;
+
+    let passphrase = SecretBox::new(b"passphrase".to_vec().into());
+    let pkdf = Encryptor::get_pkdf(&passphrase, TEST_PKDF_PARAMS, 1);
+    let mut encrypted = Vec::new();
+    Encryptor::encrypt_with_passphrase(
+        &b"legacy contents"[..],
+        &mut encrypted,
+        pkdf,
+        sare_lib::keys::EncryptionAlgorithm::XCHACHA20POLY1305,
+    )
+    .unwrap();
+    let header_bytes = HeaderFormat::separate_header(&mut Cursor::new(&encrypted)).unwrap();
+    let mut header = HeaderFormat::decode(&header_bytes).unwrap();
+    header.version = 1;
+    let mut legacy = header.encode();
+    legacy.extend_from_slice(&encrypted[header_bytes.len()..]);
+    let mut output = Vec::new();
+    Decryptor::decrypt_with_passphrase(
+        SecretBox::new(b"passphrase".to_vec().into()),
+        Cursor::new(legacy),
+        &mut output,
+    )
+    .unwrap();
+    assert_eq!(output, b"legacy contents");
 }
