@@ -17,7 +17,7 @@ impl Signing {
     }
 
     /// Internal signing function
-    fn sign(&self, raw_message: &[u8], attached: bool) -> SignatureHeaderFormat {
+    fn sign(&self, raw_message: &[u8], attached: bool) -> Result<SignatureHeaderFormat, SareError> {
         let fullchain_fingerprint = self.0.get_fullchain_public_fingerprint();
         let merged_message =
             Self::merge_message_with_fingerprint(raw_message, &fullchain_fingerprint);
@@ -31,7 +31,7 @@ impl Signing {
         };
 
         let ec_signature = ECSignature::new(&ec_keypair).hash_and_sign(&merged_message);
-        let pq_signature = PQSignature::new(&pq_keypair).hash_and_sign(&merged_message);
+        let pq_signature = PQSignature::new(&pq_keypair).hash_and_sign(&merged_message)?;
 
         let signature_metadata = SignatureMetadataFormat {
             ec_algorithm: ec_keypair.algorithm,
@@ -49,19 +49,19 @@ impl Signing {
             fullchain_public_key: Some(self.0.get_fullchain_public_key()),
         };
 
-        SignatureHeaderFormat {
+        Ok(SignatureHeaderFormat {
             version: SARE_VERSION,
             signature,
-        }
+        })
     }
 
     /// Sign with attached message
-    pub fn sign_attached(&self, raw_message: &[u8]) -> SignatureHeaderFormat {
+    pub fn sign_attached(&self, raw_message: &[u8]) -> Result<SignatureHeaderFormat, SareError> {
         self.sign(raw_message, true)
     }
 
     /// Sign with detached message
-    pub fn sign_detached(&self, raw_message: &[u8]) -> SignatureHeaderFormat {
+    pub fn sign_detached(&self, raw_message: &[u8]) -> Result<SignatureHeaderFormat, SareError> {
         self.sign(raw_message, false)
     }
 

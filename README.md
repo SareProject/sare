@@ -14,7 +14,7 @@ The repository contains three Rust components:
 - [**sare-cli**](https://github.com/SareProject/sare/blob/main/sare-cli) – Command-line interface.
     
 
-**NOTE:** SARE is **not a "roll your own crypto" project**—all core cryptographic operations (encryption, signing, key encapsulation, key derivations, etc) rely on well-vetted, standard, and widely audited algorithms and implementations.
+**NOTE:** SARE uses existing cryptographic libraries for its core operations rather than implementing the primitives itself. Standardized algorithms do not imply audited implementations; review status varies by dependency, and SARE's composition has not been audited.
 
 ## Documentations
 
@@ -26,6 +26,13 @@ Documentation for SARE, including use of CLI, libraries, formatting standards, a
 
 - **Post-Quantum Hybrid Security**: Combines classical and post-quantum algorithms to protect against both present and future threats.
 
+  New keys default to **X25519 + ML-KEM-768 (FIPS 203)**. Legacy X25519 + Kyber768
+  keys remain supported, including encryption to existing recipients and decryption.
+  Select `--hybrid-kem-algorithm X25519_KYBER768` only when legacy compatibility is
+  needed. Existing keys are not automatically converted: ML-KEM uses a separate
+  seed-derivation domain and algorithm identifier, producing a new public identity.
+  Older versions without ML-KEM support cannot read the new keys or their files.
+
 - **Modular and Extensible**: Easily add or swap encryption, signing, and KDF algorithms without rewriting core logic.
 
 - **Symmetric and Asymmetric Encryption**: Secure files with either passphrases or public/private key pairs.
@@ -36,13 +43,21 @@ Documentation for SARE, including use of CLI, libraries, formatting standards, a
 
 - **Digital Signatures**: Sign and verify files to guarantee authenticity and integrity.
 
+  New keys default to **Ed25519 + ML-DSA-65 (FIPS 204)**. Legacy Ed25519 +
+  Dilithium3 remains selectable with `--hybrid-sign-algorithm ED25519_DILITHIUM3`;
+  existing keys keep their identities and signing/verification support. Previously
+  rejected unbound legacy signatures are still rejected. Older clients cannot
+  verify ML-DSA signatures. The RustCrypto `ml-dsa` implementation has not been
+  independently audited; SARE is not FIPS-certified. See the
+  [signing notes](sare-lib/README.md#signing-and-verifying) for prehash and API details.
+
 - **Revocation Certificates**: Create and manage revocations for compromised or obsolete keys.
 
 - **High-Level API via `sare-lib`**: Simplifies building secure applications on top of SARE.
 
 - **CLI Tool (`sare-cli`)**: Command-line interface for encryption, decryption, key management, and signing.
 
-- **Security-Focused**: Uses audited, standard, proven algorithms at the low-level; security and safety are foundational.
+- **Security-Focused**: Uses established cryptographic libraries, with explicit implementation and audit limitations documented above.
 
 ## Installation and usage
 

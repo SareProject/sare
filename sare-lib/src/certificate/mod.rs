@@ -22,15 +22,15 @@ pub struct Certificate {
 
 impl Certificate {
     /// Create a new attached-signed certificate from a master key and certificate format
-    pub fn new(masterkey: MasterKey, certificate: CertificateFormat) -> Self {
+    pub fn new(masterkey: MasterKey, certificate: CertificateFormat) -> Result<Self, SareError> {
         let encoded_certificate = certificate.encode_bson();
         let signed_certificate =
-            super::signing::Signing::new(masterkey.clone()).sign_attached(&encoded_certificate);
+            super::signing::Signing::new(masterkey.clone()).sign_attached(&encoded_certificate)?;
 
-        Self {
+        Ok(Self {
             certificate,
             signature: signed_certificate,
-        }
+        })
     }
 
     /// Create a validation certificate.
@@ -60,7 +60,7 @@ impl Certificate {
             certificate_type: CertificateType::Validation(validation),
         };
 
-        Ok(Self::new(issuer_masterkey, certificate))
+        Self::new(issuer_masterkey, certificate)
     }
 
     /// Create a revocation certificate.
@@ -71,7 +71,7 @@ impl Certificate {
         timestamp: u64,
         issuer: Issuer,
         reason: RevocationReason,
-    ) -> Self {
+    ) -> Result<Self, SareError> {
         let revocation = RevocationCertificateFormat {
             revocation_date: timestamp,
             revocation_reason: reason,

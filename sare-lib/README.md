@@ -134,6 +134,21 @@ if let Some(sig) = signature {
 
 ### Signing and Verifying
 
+New keys default to **Ed25519 + ML-DSA-65**. Select
+`HybridSignAlgorithm::from_string("ED25519_DILITHIUM3".into())` only for legacy
+compatibility. Existing Dilithium3 keys keep their original identities and can
+still sign and verify; they are not automatically converted.
+
+ML-DSA uses hedged signing with context `SARE/ML-DSA-65/v1`. Like the existing
+Dilithium path, SARE hashes the message plus full-chain fingerprint with SHA3-256
+before signing. This is pure ML-DSA over that digest, **not HashML-DSA**.
+RustCrypto `ml-dsa` 0.1.2 explicitly reports no independent audit; zeroization is
+enabled, but neither this integration nor SARE is audited or FIPS-certified.
+
+Signing is fallible: `PQSignature::sign`/`hash_and_sign`,
+`Signing::sign_attached`/`sign_detached`, and `Certificate::new`/`new_revocation`
+now return `Result`. Propagate their errors with `?`.
+
 #### Detached Signature
 
 ```rust
@@ -144,7 +159,7 @@ let master_key = MasterKey::load("MASTER_KEY.pem")?;
 let signer = Signing::new(master_key);
 
 let message = fs::read("report.txt")?;
-let signature = signer.sign_detached(&message);
+let signature = signer.sign_detached(&message)?;
 fs::write("report.sig", signature.encode_with_magic_byte())?;
 ```
 
@@ -201,7 +216,7 @@ use sare_lib::{certificate::Certificate, format::certificate::Issuer, format::ce
 let master_key = MasterKey::load("MASTER_KEY.pem")?;
 let issuer = Issuer::new("Your Name", "your@email.com");
 
-let revocation_cert = Certificate::new_revocation(master_key, 1682611200, issuer, RevocationReason::NoReasonSpecified);
+let revocation_cert = Certificate::new_revocation(master_key, 1682611200, issuer, RevocationReason::NoReasonSpecified)?;
 revocation_cert.export(std::fs::File::create("REVOC_KEY.asc")?)?;
 ```
 

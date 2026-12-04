@@ -26,7 +26,7 @@ impl Default for HybridSignAlgorithm {
     fn default() -> Self {
         HybridSignAlgorithm {
             ec_algorithm: ECAlgorithm::Ed25519,
-            pq_algorithm: PQAlgorithm::Dilithium3,
+            pq_algorithm: PQAlgorithm::MLDSA65,
         }
     }
 }
@@ -34,6 +34,7 @@ impl Default for HybridSignAlgorithm {
 impl HybridSignAlgorithm {
     pub fn from_string(algo: String) -> Self {
         match algo.to_ascii_uppercase().as_str() {
+            "ED25519_MLDSA65" => HybridSignAlgorithm::default(),
             "ED25519_DILITHIUM3" => HybridSignAlgorithm {
                 ec_algorithm: ECAlgorithm::Ed25519,
                 pq_algorithm: PQAlgorithm::Dilithium3,
@@ -53,7 +54,7 @@ impl Default for HybridKEMAlgorithm {
     fn default() -> Self {
         HybridKEMAlgorithm {
             dh_algorithm: DHAlgorithm::X25519,
-            kem_algorithm: KEMAlgorithm::Kyber768,
+            kem_algorithm: KEMAlgorithm::MLKEM768,
         }
     }
 }
@@ -61,6 +62,7 @@ impl Default for HybridKEMAlgorithm {
 impl HybridKEMAlgorithm {
     pub fn from_string(algo: String) -> Self {
         match algo.to_ascii_uppercase().as_str() {
+            "X25519_MLKEM768" => HybridKEMAlgorithm::default(),
             "X25519_KYBER768" => HybridKEMAlgorithm {
                 dh_algorithm: DHAlgorithm::X25519,
                 kem_algorithm: KEMAlgorithm::Kyber768,

@@ -104,7 +104,7 @@ Use `sare-cli <command> -h` to see available subcommands and options.
 ### Generate a Master Key
 
 ```bash
-sare-cli masterkey generate --hybrid-kem-algorithm X25519_KYBER768 --hybrid-sign-algorithm ED25519_DILITHIUM3
+sare-cli masterkey generate --hybrid-kem-algorithm X25519_MLKEM768 --hybrid-sign-algorithm ED25519_MLDSA65
 ```
 
 If you don't provide the HybridKEM and HybridSign algorithms, the defaults will be used.

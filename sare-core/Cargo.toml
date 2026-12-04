@@ -24,6 +24,8 @@ chacha20poly1305 = "0.11.0"
 crystals-dilithium = "2.0.0"
 ed25519-compact = "2.6.0"
 hkdf = "0.13.0"
+ml-kem = { version = "0.3.4", features = ["zeroize"] }
+ml-dsa = { version = "0.1.2", default-features = false, features = ["alloc", "rand_core", "zeroize"] }
 pem = "4.0.0"
 safe_pqc_kyber = { version = "0.6.3", features = ["std", "rand", "kyber768"] }
 rand = "0.10.3"
@@ -37,6 +39,7 @@ sha2 = "0.11.1"
 sha3 = "0.12.0"
 shake = "0.1.0"
 tiny-bip39 = { version = "2.0.0", default-features = false }
+zeroize = "1.8"
 
 [dev-dependencies]
 base64 = "0.23.1"

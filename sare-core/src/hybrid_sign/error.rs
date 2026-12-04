@@ -21,6 +21,7 @@ impl fmt::Display for ErrSection {
 pub enum HybridSignError {
     InvalidSecretKey(ErrSection),
     InvalidPublicKey(ErrSection),
+    Signing(ErrSection),
     Unexpected,
 }
 
@@ -33,6 +34,7 @@ impl fmt::Display for HybridSignError {
             HybridSignError::InvalidPublicKey(section) => {
                 write!(f, "Invalid public key in {}", section)
             }
+            HybridSignError::Signing(section) => write!(f, "Signing error in {}", section),
             HybridSignError::Unexpected => write!(f, "Unexpected error"),
         }
     }

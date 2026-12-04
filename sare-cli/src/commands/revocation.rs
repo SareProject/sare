@@ -141,7 +141,7 @@ impl RevocationCommand {
             common::get_now_timestamp(),
             issuer,
             RevocationReason::NoReasonSpecified,
-        );
+        )?;
         revocation_certificate.export(output)?;
         Ok(())
     }
@@ -156,7 +156,7 @@ impl RevocationCommand {
             common::get_now_timestamp(),
             issuer,
             RevocationReason::Compromised,
-        );
+        )?;
         revocation_certificate.export(output)?;
         Ok(())
     }

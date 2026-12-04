@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Add X25519 + ML-KEM-768 (FIPS 203) using RustCrypto `ml-kem` with secret-key zeroization enabled, distinct algorithm metadata and domain-separated deterministic key derivation.
+- Add Ed25519 + ML-DSA-65 using RustCrypto `ml-dsa` 0.1.2 with zeroization enabled, a distinct 32-byte seed-derivation domain, and hedged signing with context `SARE/ML-DSA-65/v1`. Preserve SARE's external SHA3-256 prehash; this is not HashML-DSA. The upstream implementation has not been independently audited.
+
+### Changed
+- Default newly generated keys to `X25519_MLKEM768`. Keep `X25519_KYBER768` selectable for legacy use and preserve existing Kyber key derivation, fingerprints and decryption. Existing keys are not converted; older clients need an upgrade to read ML-KEM keys and files.
+- Default newly generated signing keys to `ED25519_MLDSA65`. Retain `ED25519_DILITHIUM3` for legacy keys, signing and verification without changing their derivation or identities. Existing restrictions on unbound legacy signatures remain in place.
+- **Breaking API change:** PQ signing methods, attached/detached signing, and certificate creation/revocation now return `Result` so signing failures propagate through encryption and CLI operations rather than panicking.
+
 ### Security
 - Bind signature fingerprints to the full-chain public key and the keys that verify both signatures. Reject legacy signatures without this binding and unsigned asymmetric files; new files, signatures, and certificates use format version 2.
 - Consume core encryptors on use to prevent accidental AEAD nonce reuse, validate encryption nonce lengths, and check parallel frame-counter increments.
@@ -81,4 +90,3 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Headers are validated before parsing: bounded lengths, checked slice indexes and a 4MiB header cap instead of panics.
 - scrypt parameters read from a file are capped (log_n <= 20, r <= 1024, p <= 16) so a crafted file can not amplify the KDF cost without bound.
 - The confirmation code comes from `OsRng` with rejection sampling instead of a timestamp seeded LCG.
-

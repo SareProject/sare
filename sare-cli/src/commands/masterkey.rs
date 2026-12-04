@@ -42,11 +42,11 @@ struct GenerateMasterkey {
     #[argh(switch)]
     no_validation_cert: Option<bool>,
 
-    /// hybrid KEM algorithm
+    /// hybrid KEM algorithm: X25519_MLKEM768 (default) or legacy X25519_KYBER768
     #[argh(option)]
     hybrid_kem_algorithm: Option<String>,
 
-    /// hybrid Sign algorithm
+    /// hybrid signing algorithm: ED25519_MLDSA65 (default) or legacy ED25519_DILITHIUM3
     #[argh(option)]
     hybrid_sign_algorithm: Option<String>,
 }

@@ -4,13 +4,17 @@ use crate::hybrid_sign::error::*;
 use crate::seed::Seed;
 use crystals_dilithium as dilithium;
 use ed25519_compact as ed25519;
+use ml_dsa::{KeyInit, Keypair, MlDsa65};
 use secrecy::{ExposeSecret, SecretBox};
+use zeroize::Zeroizing;
 
 use serde::{Deserialize, Serialize};
 use sha2::Digest;
 
 const ED25519_MAGIC_BYTES: [u8; 4] = [25, 85, 210, 14]; // 0xED25519 in LittleEndian
 const DILITHIUM3_MAGIC_BYTES: [u8; 4] = [211, 12, 0, 0]; // 0xCD3 in LittleEndian
+const MLDSA65_DOMAIN: &[u8] = b"SARE/ML-DSA-65/FIPS-204/v1";
+const MLDSA65_SIGNING_CONTEXT: &[u8] = b"SARE/ML-DSA-65/v1";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ECAlgorithm {
@@ -139,13 +143,16 @@ impl<'a> ECSignature<'a> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PQAlgorithm {
+    /// Legacy Dilithium: retained for existing keys and signatures.
     Dilithium3,
+    MLDSA65,
 }
 
 impl ToString for PQAlgorithm {
     fn to_string(&self) -> String {
         match self {
             Self::Dilithium3 => String::from("Dilithium3"),
+            Self::MLDSA65 => String::from("MLDSA65"),
         }
     }
 }
@@ -171,6 +178,20 @@ impl PQKeyPair {
                     algorithm: pq_algorithm,
                 }
             }
+            PQAlgorithm::MLDSA65 => {
+                let child_seed = seed.derive_32bytes_child_seed(Some(MLDSA65_DOMAIN));
+                let ml_seed = Zeroizing::new(
+                    ml_dsa::Seed::try_from(child_seed.expose_secret())
+                        .expect("derived ML-DSA seed is exactly 32 bytes"),
+                );
+                let keypair = ml_dsa::SigningKey::<MlDsa65>::from_seed(&ml_seed);
+                PQKeyPair {
+                    public_key: keypair.verifying_key().encode().to_vec(),
+                    // Compact signing seed, not the 4032-byte expanded key.
+                    secret_key: child_seed,
+                    algorithm: pq_algorithm,
+                }
+            }
         }
     }
 }
@@ -180,8 +201,6 @@ pub struct PQSignature<'a> {
 }
 
 impl<'a> PQSignature<'a> {
-    //TODO: Implement hash_and_sign function using HMAC and sha3
-
     pub fn new(keypair: &'a PQKeyPair) -> Self {
         PQSignature { keypair }
     }
@@ -196,7 +215,9 @@ impl<'a> PQSignature<'a> {
         result.to_vec()
     }
 
-    pub fn hash_and_sign(&self, message: &[u8]) -> Vec<u8> {
+    /// Sign SARE's SHA3-256 digest. For ML-DSA this is pure ML-DSA over
+    /// that digest with a SARE context, not the FIPS 204 HashML-DSA mode.
+    pub fn hash_and_sign(&self, message: &[u8]) -> Result<Vec<u8>, HybridSignError> {
         self.sign(&Self::hash_message(message))
     }
 
@@ -214,20 +235,31 @@ impl<'a> PQSignature<'a> {
         )
     }
 
-    pub fn sign(&self, message: &[u8]) -> Vec<u8> {
+    pub fn sign(&self, message: &[u8]) -> Result<Vec<u8>, HybridSignError> {
         let signature_algorithm = &self.keypair.algorithm;
 
         match signature_algorithm {
             PQAlgorithm::Dilithium3 => {
-                // The stored secret key was generated from the seed and is always valid
                 let secret_key = dilithium::dilithium3::SecretKey::from_bytes(
                     self.keypair.secret_key.expose_secret(),
                 )
-                .unwrap();
+                .map_err(|_| HybridSignError::InvalidSecretKey(ErrSection::PQ))?;
 
                 let signature = secret_key.sign(message);
 
-                signature.to_vec()
+                Ok(signature.to_vec())
+            }
+            PQAlgorithm::MLDSA65 => {
+                let seed = Zeroizing::new(
+                    ml_dsa::Seed::try_from(self.keypair.secret_key.expose_secret())
+                        .map_err(|_| HybridSignError::InvalidSecretKey(ErrSection::PQ))?,
+                );
+                let keypair = ml_dsa::SigningKey::<MlDsa65>::from_seed(&seed);
+                let signature = keypair
+                    .expanded_key()
+                    .sign_randomized(message, MLDSA65_SIGNING_CONTEXT, &mut rand::rngs::SysRng)
+                    .map_err(|_| HybridSignError::Signing(ErrSection::PQ))?;
+                Ok(signature.encode().to_vec())
             }
         }
     }
@@ -246,6 +278,15 @@ impl<'a> PQSignature<'a> {
                 let does_verify = public_key.verify(message, signature);
 
                 Ok(does_verify)
+            }
+            PQAlgorithm::MLDSA65 => {
+                let public_key = ml_dsa::VerifyingKey::<MlDsa65>::new_from_slice(public_key)
+                    .map_err(|_| HybridSignError::InvalidPublicKey(ErrSection::PQ))?;
+                let signature = match ml_dsa::Signature::<MlDsa65>::try_from(signature) {
+                    Ok(signature) => signature,
+                    Err(_) => return Ok(false),
+                };
+                Ok(public_key.verify_with_context(message, MLDSA65_SIGNING_CONTEXT, &signature))
             }
         }
     }
@@ -272,6 +313,177 @@ mod tests {
     const ED25519_PUBLIC_KEY: &str = "clZ1MzLrSgP6O/1oBLbuT/miVidzMVy8qvlb58Cgv3s=";
     const ED25519_SIGNATURE: &str =
         "fwzNIUJZdlUfd81dyxFhpRU1ePtnhx3KuQzaUYRmYfc5vkU1S+7cgI/A9v7W7jE1SNp1DpX2YwF8K3Ef0RujCA==";
+
+    #[test]
+    fn mldsa_keypair_is_deterministic_and_domain_separated() {
+        let seed = Seed::new(SecretBox::new(TEST_SEED.to_vec().into()));
+        let first = PQKeyPair::from_seed(&seed, PQAlgorithm::MLDSA65);
+        let second = PQKeyPair::from_seed(&seed, PQAlgorithm::MLDSA65);
+        let legacy = PQKeyPair::from_seed(&seed, PQAlgorithm::Dilithium3);
+        assert_eq!(first.public_key.len(), 1952);
+        assert_eq!(first.secret_key.expose_secret().len(), 32);
+        assert_eq!(first.public_key, second.public_key);
+        assert_eq!(
+            first.secret_key.expose_secret(),
+            second.secret_key.expose_secret()
+        );
+        assert_ne!(first.public_key, legacy.public_key);
+        assert_ne!(
+            first.secret_key.expose_secret(),
+            seed.derive_32bytes_child_seed(Some(&DILITHIUM3_MAGIC_BYTES))
+                .expose_secret()
+        );
+
+        // Freeze legacy derivation behavior: same old context and expanded key encoding.
+        let legacy_seed = seed.derive_32bytes_child_seed(Some(&DILITHIUM3_MAGIC_BYTES));
+        let original =
+            dilithium::dilithium3::Keypair::generate(Some(legacy_seed.expose_secret())).unwrap();
+        assert_eq!(legacy.public_key, original.public.to_bytes());
+        assert_eq!(
+            legacy.secret_key.expose_secret(),
+            original.secret.to_bytes()
+        );
+    }
+
+    #[test]
+    fn pq_signatures_roundtrip_and_reject_tampering() {
+        for algorithm in [PQAlgorithm::MLDSA65, PQAlgorithm::Dilithium3] {
+            let keypair = PQKeyPair::from_seed(&Seed::generate(), algorithm);
+            let signer = PQSignature::new(&keypair);
+            for message in [&b""[..], &b"signed message"[..]] {
+                let signature = signer.hash_and_sign(message).unwrap();
+                assert_eq!(
+                    signature.len(),
+                    if algorithm == PQAlgorithm::MLDSA65 {
+                        3309
+                    } else {
+                        3293
+                    }
+                );
+                assert!(
+                    PQSignature::hash_and_verify(
+                        &algorithm,
+                        &keypair.public_key,
+                        message,
+                        &signature
+                    )
+                    .unwrap()
+                );
+                assert!(
+                    !PQSignature::hash_and_verify(
+                        &algorithm,
+                        &keypair.public_key,
+                        b"changed",
+                        &signature
+                    )
+                    .unwrap()
+                );
+                let mut tampered = signature;
+                tampered[0] ^= 1;
+                assert!(
+                    !PQSignature::hash_and_verify(
+                        &algorithm,
+                        &keypair.public_key,
+                        message,
+                        &tampered
+                    )
+                    .unwrap()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn mldsa_uses_hedging_sare_prehash_and_context() {
+        let keypair = PQKeyPair::from_seed(&Seed::generate(), PQAlgorithm::MLDSA65);
+        let signer = PQSignature::new(&keypair);
+        let message = b"message before the SARE prehash";
+        let first = signer.hash_and_sign(message).unwrap();
+        let second = signer.hash_and_sign(message).unwrap();
+        assert_ne!(first, second);
+        let public = ml_dsa::VerifyingKey::<MlDsa65>::new_from_slice(&keypair.public_key).unwrap();
+        let signature = ml_dsa::Signature::<MlDsa65>::try_from(first.as_slice()).unwrap();
+        let digest = sha3::Sha3_256::digest(message);
+        assert!(public.verify_with_context(&digest, MLDSA65_SIGNING_CONTEXT, &signature));
+        assert!(!public.verify_with_context(message, MLDSA65_SIGNING_CONTEXT, &signature));
+        assert!(!public.verify_with_context(&digest, b"", &signature));
+        let other = PQKeyPair::from_seed(&Seed::generate(), PQAlgorithm::MLDSA65);
+        assert!(
+            !PQSignature::hash_and_verify(&other.algorithm, &other.public_key, message, &first)
+                .unwrap()
+        );
+        let legacy = PQKeyPair::from_seed(&Seed::generate(), PQAlgorithm::Dilithium3);
+        assert!(
+            !PQSignature::hash_and_verify(&legacy.algorithm, &legacy.public_key, message, &first)
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn mldsa_malformed_inputs_return_errors_or_false() {
+        let keypair = PQKeyPair::from_seed(&Seed::generate(), PQAlgorithm::MLDSA65);
+        let signature = PQSignature::new(&keypair).sign(b"message").unwrap();
+        for length in [0, 1, 1951, 1953] {
+            assert!(
+                PQSignature::verify(&keypair.algorithm, &vec![0; length], b"message", &signature)
+                    .is_err()
+            );
+        }
+        for length in [0, 1, 3293, 3308, 3310] {
+            assert!(
+                !PQSignature::verify(
+                    &keypair.algorithm,
+                    &keypair.public_key,
+                    b"message",
+                    &vec![0; length]
+                )
+                .unwrap()
+            );
+        }
+        assert!(
+            !PQSignature::verify(
+                &keypair.algorithm,
+                &keypair.public_key,
+                b"message",
+                &vec![0xff; 3309]
+            )
+            .unwrap()
+        );
+        for algorithm in [PQAlgorithm::MLDSA65, PQAlgorithm::Dilithium3] {
+            let malformed = PQKeyPair {
+                public_key: vec![],
+                secret_key: SecretBox::new(vec![0; 31].into()),
+                algorithm,
+            };
+            assert!(matches!(
+                PQSignature::new(&malformed).sign(b"message"),
+                Err(HybridSignError::InvalidSecretKey(ErrSection::PQ))
+            ));
+        }
+    }
+
+    #[test]
+    fn mldsa_wycheproof_known_answer() {
+        // C2SP/Wycheproof (Apache-2.0), testvectors_v1/mldsa_65_sign_seed_test.json,
+        // tcId 1, source github/gendx 0.1. SHA-256 digests of published outputs
+        // keep this fixture compact. The vector uses deterministic signing and
+        // empty context, unlike production SARE's hedged/context-bound signing.
+        let keypair = ml_dsa::SigningKey::<MlDsa65>::from_seed(&[0x2a; 32].into());
+        let public = keypair.verifying_key();
+        let signature = keypair
+            .expanded_key()
+            .sign_deterministic(b"Hello world", b"")
+            .unwrap();
+        assert_eq!(
+            BASE64_STANDARD.encode(sha2::Sha256::digest(public.encode())),
+            "t6zOLdsR+MwapG4rr6xurPorcy7xkr1jatjTpW1knGY="
+        );
+        assert_eq!(
+            BASE64_STANDARD.encode(sha2::Sha256::digest(signature.encode())),
+            "Ofu7DZelLHmEQhOzJa+COn8WoXTgCls9rrPm5tHIloE="
+        );
+        assert!(public.verify_with_context(b"Hello world", b"", &signature));
+    }
 
     #[test]
     fn ed25519_keypair_from_seed() {
