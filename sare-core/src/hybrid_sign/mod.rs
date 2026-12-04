@@ -1,4 +1,5 @@
 pub mod error;
+mod falcon;
 
 use crate::hybrid_sign::error::*;
 use crate::seed::Seed;
@@ -146,6 +147,8 @@ pub enum PQAlgorithm {
     /// Legacy Dilithium: retained for existing keys and signatures.
     Dilithium3,
     MLDSA65,
+    /// Original round-3 Falcon-512 with fixed-size padded signatures, not FN-DSA.
+    Falcon512,
 }
 
 impl ToString for PQAlgorithm {
@@ -153,6 +156,7 @@ impl ToString for PQAlgorithm {
         match self {
             Self::Dilithium3 => String::from("Dilithium3"),
             Self::MLDSA65 => String::from("MLDSA65"),
+            Self::Falcon512 => String::from("Falcon512"),
         }
     }
 }
@@ -166,6 +170,7 @@ pub struct PQKeyPair {
 impl PQKeyPair {
     pub fn from_seed(seed: &Seed, pq_algorithm: PQAlgorithm) -> Self {
         match pq_algorithm {
+            PQAlgorithm::Falcon512 => falcon::keypair_from_seed(seed),
             PQAlgorithm::Dilithium3 => {
                 let child_seed = seed.derive_32bytes_child_seed(Some(&DILITHIUM3_MAGIC_BYTES));
                 // The child seed is always exactly 32 bytes, generation can not fail
@@ -239,6 +244,7 @@ impl<'a> PQSignature<'a> {
         let signature_algorithm = &self.keypair.algorithm;
 
         match signature_algorithm {
+            PQAlgorithm::Falcon512 => falcon::sign(self.keypair, message),
             PQAlgorithm::Dilithium3 => {
                 let secret_key = dilithium::dilithium3::SecretKey::from_bytes(
                     self.keypair.secret_key.expose_secret(),
@@ -271,6 +277,7 @@ impl<'a> PQSignature<'a> {
         signature: &[u8],
     ) -> Result<bool, HybridSignError> {
         match signature_algorithm {
+            PQAlgorithm::Falcon512 => falcon::verify(public_key, message, signature),
             PQAlgorithm::Dilithium3 => {
                 let public_key = dilithium::dilithium3::PublicKey::from_bytes(public_key)
                     .map_err(|_| HybridSignError::InvalidPublicKey(ErrSection::PQ))?;

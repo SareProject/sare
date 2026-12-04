@@ -35,6 +35,10 @@ impl HybridSignAlgorithm {
     pub fn from_string(algo: String) -> Self {
         match algo.to_ascii_uppercase().as_str() {
             "ED25519_MLDSA65" => HybridSignAlgorithm::default(),
+            "ED25519_FALCON512" => HybridSignAlgorithm {
+                ec_algorithm: ECAlgorithm::Ed25519,
+                pq_algorithm: PQAlgorithm::Falcon512,
+            },
             "ED25519_DILITHIUM3" => HybridSignAlgorithm {
                 ec_algorithm: ECAlgorithm::Ed25519,
                 pq_algorithm: PQAlgorithm::Dilithium3,

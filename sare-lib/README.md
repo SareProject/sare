@@ -149,6 +149,39 @@ Signing is fallible: `PQSignature::sign`/`hash_and_sign`,
 `Signing::sign_attached`/`sign_detached`, and `Certificate::new`/`new_revocation`
 now return `Result`. Propagate their errors with `?`.
 
+#### Optional Falcon-512
+
+Select `HybridSignAlgorithm::from_string("ED25519_FALCON512".into())` to use
+Ed25519 + original round-3 Falcon-512. ML-DSA-65 remains the default. Falcon-512
+targets NIST category **1**, versus ML-DSA-65's category **3**; its smaller
+signatures are a security-parameter tradeoff, not a security upgrade.
+
+This integration uses Thomas Pornin's pure-Rust `fn-dsa` **exactly 0.3.0** in
+original-Falcon mode: 897-byte public keys, 1281-byte encoded private keys, and
+fixed **666-byte padded signatures** (before Ed25519 and SARE metadata). It does
+**not** implement the prospective FN-DSA format or claim FIPS 206 compliance.
+Version 0.4 removed original-Falcon support; do not upgrade this dependency
+without an explicit compatibility review. Key generation is deterministic from
+a separately derived child seed with context `SARE/Falcon512/keygen/v1`.
+Master-key exports continue to store the master seed, not the expanded keys.
+
+SARE's SHA3-256 prehash and full-chain fingerprint binding remain in place.
+Original Falcon does not bind a native context string. Every signature uses a
+fresh fallibly acquired 64-byte OS seed for a zeroizing SHAKE256 RNG adapter;
+the secret sampling stream is not derived from the public nonce. Generated
+signatures are verified against the public key before being returned. A failed
+self-check or entropy acquisition returns a signing error. This catches some
+faults but is not full fault-attack protection.
+
+Upstream clears its signing/keygen contexts on drop, and SARE clears its own
+seed and RNG buffers where supported; this is not a guarantee that every
+compiler-generated temporary is erased. The implementation uses native
+floating-point arithmetic on supported architectures and emulation elsewhere;
+side-channel properties depend on the CPU and compiler. No independent audit
+of this Rust implementation has been verified. Keep keys and signing operations
+away from hostile timing/physical-observation environments. Older SARE clients
+without this algorithm cannot verify these signatures or read these keys.
+
 #### Detached Signature
 
 ```rust

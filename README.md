@@ -51,6 +51,12 @@ Documentation for SARE, including use of CLI, libraries, formatting standards, a
   independently audited; SARE is not FIPS-certified. See the
   [signing notes](sare-lib/README.md#signing-and-verifying) for prehash and API details.
 
+  **Optional smaller signatures:** select `--hybrid-sign-algorithm ED25519_FALCON512`
+  for Ed25519 + original Falcon-512 with 666-byte padded PQ signatures. This is
+  category 1 rather than ML-DSA-65's category 3, and is not final FN-DSA/FIPS 206.
+  It uses exact-pinned pure-Rust `fn-dsa` 0.3.0; no independent audit of that Rust
+  implementation has been verified. See the [Falcon notes](sare-lib/README.md#optional-falcon-512).
+
 - **Revocation Certificates**: Create and manage revocations for compromised or obsolete keys.
 
 - **High-Level API via `sare-lib`**: Simplifies building secure applications on top of SARE.

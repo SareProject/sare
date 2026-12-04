@@ -109,6 +109,15 @@ sare-cli masterkey generate --hybrid-kem-algorithm X25519_MLKEM768 --hybrid-sign
 
 If you don't provide the HybridKEM and HybridSign algorithms, the defaults will be used.
 
+For opt-in Ed25519 + original Falcon-512 signing (category 1, not FN-DSA), use:
+
+```bash
+sare-cli masterkey generate --hybrid-sign-algorithm ED25519_FALCON512
+```
+
+ML-DSA-65 remains the category-3 default. See the [Falcon security and compatibility notes](../sare-lib/README.md#optional-falcon-512)
+before choosing Falcon's smaller, 666-byte padded PQ signatures.
+
 Also, on key generation, two certificates will be generated for you: one **revocation certificate**, which you can share to prove that your key is not being used either because it’s compromised or you lost access to it for any reason; and the **validation certificate**, attached to your public key. The validation certificate is used to prove that you own all the keys since signing and encryption keys are separate, and it contains your issuer ID (like your name and email address) and an expiry date so users won't accidentally encrypt messages with your expired key.
 
 ---

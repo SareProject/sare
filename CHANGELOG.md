@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Add opt-in `ED25519_FALCON512` using exact-pinned pure-Rust `fn-dsa` 0.3.0 in original round-3 Falcon mode (not prospective FN-DSA). Use a separate deterministic key-derivation domain, 666-byte padded PQ signatures, fallible OS-seeded signing randomness and a production signature self-check. ML-DSA-65 remains the default; Falcon-512 targets category 1 and no independent audit of this Rust implementation has been verified.
 - Add X25519 + ML-KEM-768 (FIPS 203) using RustCrypto `ml-kem` with secret-key zeroization enabled, distinct algorithm metadata and domain-separated deterministic key derivation.
 - Add Ed25519 + ML-DSA-65 using RustCrypto `ml-dsa` 0.1.2 with zeroization enabled, a distinct 32-byte seed-derivation domain, and hedged signing with context `SARE/ML-DSA-65/v1`. Preserve SARE's external SHA3-256 prehash; this is not HashML-DSA. The upstream implementation has not been independently audited.
 
