@@ -104,12 +104,35 @@ Use `sare-cli <command> -h` to see available subcommands and options.
 ### Generate a Master Key
 
 ```bash
-sare-cli masterkey generate --hybrid-kem-algorithm X25519_KYBER768 --hybrid-sign-algorithm ED25519_DILITHIUM3
+sare-cli masterkey generate --hybrid-kem-algorithm X25519_MLKEM768 --hybrid-sign-algorithm ED25519_MLDSA65
 ```
 
 If you don't provide the HybridKEM and HybridSign algorithms, the defaults will be used.
 
-Also, on key generation, two certificates will be generated for you: one **revocation certificate**, which you can share to prove that your key is not being used either because it’s compromised or you lost access to it for any reason; and the **validation certificate**, attached to your public key. The validation certificate is used to prove that you own all the keys since signing and encryption keys are separate, and it contains your issuer ID (like your name and email address) and an expiry date so users won't accidentally encrypt messages with your expired key.
+For opt-in Ed25519 + original Falcon-512 signing (category 1, not FN-DSA), use:
+
+```bash
+sare-cli masterkey generate --hybrid-sign-algorithm ED25519_FALCON512
+```
+
+ML-DSA-65 remains the category-3 default. See the [Falcon security and compatibility notes](../sare-lib/README.md#optional-falcon-512)
+before choosing Falcon's smaller, 666-byte padded PQ signatures.
+
+Generation creates a master key, a compact v3 public-key PEM, and a self-signed
+revocation certificate. It does not select an older key or generate a validation
+certificate by default. Owner name/email are recorded in the revocation
+certificate, not the bare public key.
+
+To explicitly endorse the new key with an existing key:
+
+```bash
+sare-cli masterkey generate --validation-issuer EXISTING_MASTER_KEY_ID
+```
+
+The endorsement is stored separately at
+`~/.sare/validations/VALID_<subject-fingerprint>.asc`. Its issuer identity and
+expiration are separate from the new key's owner; expiration applies to the
+certificate, not the key itself. See the [v3 migration notes](../docs/compact-format-v3.md).
 
 ---
 
@@ -120,6 +143,16 @@ Before encrypting to someone, you should add them as a recipient:
 ```bash
 sare-cli recipient add recipient.pem
 ```
+
+Supply a separate endorsement when available:
+
+```bash
+sare-cli recipient add recipient.pem --validation-cert validation.asc
+```
+
+The CLI checks the subject and signature, then checks issuer trust using local
+wallet public keys without requesting an issuer private-key passphrase. Old
+bundled certificates remain readable.
 
 Then:
 

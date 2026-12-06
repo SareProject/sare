@@ -1,10 +1,12 @@
 pub mod error;
+mod legacy_kem;
 
 use crate::seed::Seed;
 
 use ed25519_compact::x25519;
-use safe_pqc_kyber as pqc_kyber;
+use ml_kem::{Decapsulate, Encapsulate, KeyExport, MlKem768, TryKeyInit};
 use secrecy::{ExposeSecret, SecretBox};
+use zeroize::Zeroizing;
 
 use serde::{Deserialize, Serialize};
 use std::string::ToString;
@@ -12,7 +14,7 @@ use std::string::ToString;
 use crate::hybrid_kem::error::*;
 
 const X25519_MAGIC_BYTES: [u8; 4] = [25, 85, 2, 0]; // 0x25519 in LittleEndian
-const KYBER768_MAGIC_BYTES: [u8; 4] = [104, 7, 0, 0]; // 0x768 in LittleEndian
+const MLKEM768_DOMAIN: &[u8] = b"SARE/ML-KEM-768/FIPS-203/v1";
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub enum DHAlgorithm {
@@ -58,8 +60,7 @@ impl DHKeyPair {
                 let child_seed = &seed.derive_32bytes_child_seed(Some(&X25519_MAGIC_BYTES));
 
                 // Because we make sure the key is 32bytes it won't return errors
-                let secret_key =
-                    x25519::SecretKey::from_slice(child_seed.expose_secret()).unwrap();
+                let secret_key = x25519::SecretKey::from_slice(child_seed.expose_secret()).unwrap();
                 let public_key = secret_key.recover_public_key().unwrap();
 
                 DHKeyPair {
@@ -100,15 +101,18 @@ impl<'a> DiffieHellman<'a> {
     }
 }
 
-#[derive(Clone, Debug, Copy, Serialize, Deserialize)]
+#[derive(Clone, Debug, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum KEMAlgorithm {
+    /// Legacy Kyber: retained for existing keys and encrypted files.
     Kyber768,
+    MLKEM768,
 }
 
 impl ToString for KEMAlgorithm {
     fn to_string(&self) -> String {
         match self {
             Self::Kyber768 => String::from("Kyber768"),
+            Self::MLKEM768 => String::from("MLKEM768"),
         }
     }
 }
@@ -122,14 +126,19 @@ pub struct KEMKeyPair {
 impl KEMKeyPair {
     pub fn from_seed(seed: &Seed, kem_algorithm: KEMAlgorithm) -> Self {
         match kem_algorithm {
-            KEMAlgorithm::Kyber768 => {
-                let child_seed = seed.derive_64bytes_child_seed(Some(&KYBER768_MAGIC_BYTES));
-                // Because the size of the child_seed is fixed it won't return errors
-                let keypair = pqc_kyber::derive(child_seed.expose_secret()).unwrap();
+            KEMAlgorithm::Kyber768 => legacy_kem::keypair_from_seed(seed),
+            KEMAlgorithm::MLKEM768 => {
+                let child_seed = seed.derive_64bytes_child_seed(Some(MLKEM768_DOMAIN));
+                let ml_seed = Zeroizing::new(
+                    ml_kem::Seed::try_from(child_seed.expose_secret())
+                        .expect("derived ML-KEM seed is exactly 64 bytes"),
+                );
+                let keypair = ml_kem::DecapsulationKey::<MlKem768>::from_seed(*ml_seed);
 
                 KEMKeyPair {
-                    public_key: keypair.public.to_vec(),
-                    secret_key: SecretBox::new(keypair.secret.to_vec().into()),
+                    public_key: keypair.encapsulation_key().to_bytes().to_vec(),
+                    // Store the compact FIPS 203 d || z seed, not an expanded key.
+                    secret_key: child_seed,
                     algorithm: kem_algorithm,
                 }
             }
@@ -156,19 +165,22 @@ impl Encapsulation {
     }
 
     pub fn encapsulate(&self) -> Result<EncapsulatedSecret, HybridKEMError> {
-        // safe_pqc_kyber still expects the rand_core 0.6 RngCore traits
-        let mut random_generator = rand_core::OsRng;
-
-        let (cipher_text, shared_secret) = match self.algorithm {
-            KEMAlgorithm::Kyber768 => {
-                pqc_kyber::encapsulate(&self.public_key, &mut random_generator)?
+        match self.algorithm {
+            KEMAlgorithm::Kyber768 => legacy_kem::encapsulate(&self.public_key),
+            KEMAlgorithm::MLKEM768 => {
+                // Checks both the length and FIPS 203 public-key modulus bounds.
+                let public_key =
+                    ml_kem::EncapsulationKey::<MlKem768>::new_from_slice(&self.public_key)
+                        .map_err(|_| HybridKEMError::InvalidPublicKey(ErrSection::KEM))?;
+                let (cipher_text, shared_secret) =
+                    public_key.encapsulate_with_rng(&mut rand::rng());
+                let shared_secret = Zeroizing::new(shared_secret);
+                Ok(EncapsulatedSecret {
+                    shared_secret: SecretBox::new(shared_secret.to_vec().into()),
+                    cipher_text: cipher_text.to_vec(),
+                })
             }
-        };
-
-        Ok(EncapsulatedSecret {
-            shared_secret: SecretBox::new(shared_secret.to_vec().into()),
-            cipher_text: cipher_text.to_vec(),
-        })
+        }
     }
 }
 
@@ -190,15 +202,24 @@ impl<'a> Decapsulation<'a> {
     }
 
     pub fn decapsulate(&self, cipher_text: &[u8]) -> Result<DecapsulatedSecret, HybridKEMError> {
-        let shared_secret = match self.algorithm {
-            KEMAlgorithm::Kyber768 => {
-                pqc_kyber::decapsulate(cipher_text, self.secret_key.expose_secret())?
+        match self.algorithm {
+            KEMAlgorithm::Kyber768 => legacy_kem::decapsulate(self.secret_key, cipher_text),
+            KEMAlgorithm::MLKEM768 => {
+                let seed = Zeroizing::new(
+                    ml_kem::Seed::try_from(self.secret_key.expose_secret())
+                        .map_err(|_| HybridKEMError::InvalidSecretKey(ErrSection::KEM))?,
+                );
+                let cipher_text = ml_kem::Ciphertext::<MlKem768>::try_from(cipher_text)
+                    .map_err(|_| HybridKEMError::InvalidInput(ErrSection::KEM))?;
+                let keypair = ml_kem::DecapsulationKey::<MlKem768>::from_seed(*seed);
+                // FIPS 203 implicit rejection returns a pseudorandom secret for an
+                // invalid, correctly sized ciphertext; the payload AEAD detects it.
+                let shared_secret = Zeroizing::new(keypair.decapsulate(&cipher_text));
+                Ok(DecapsulatedSecret {
+                    shared_secret: SecretBox::new(shared_secret.to_vec().into()),
+                })
             }
-        };
-
-        Ok(DecapsulatedSecret {
-            shared_secret: SecretBox::new(shared_secret.to_vec().into()),
-        })
+        }
     }
 }
 
@@ -234,6 +255,7 @@ impl HybridKEM {
 
 #[cfg(test)]
 mod tests {
+    use super::legacy_kem::KYBER768_MAGIC_BYTES;
     use super::*;
     use base64::prelude::*;
 
@@ -268,6 +290,121 @@ mod tests {
         71, 141, 13, 166, 215, 13, 144, 138, 183, 233, 237, 240, 88, 255, 7, 135, 238, 98, 67, 21,
         233, 9, 99, 125, 193, 122, 201, 224, 41, 51, 100, 25,
     ];
+
+    #[test]
+    fn mlkem_keypair_is_deterministic_and_domain_separated() {
+        let seed = Seed::new(SecretBox::new(TEST_SEED.to_vec().into()));
+        let first = KEMKeyPair::from_seed(&seed, KEMAlgorithm::MLKEM768);
+        let second = KEMKeyPair::from_seed(&seed, KEMAlgorithm::MLKEM768);
+        let legacy = KEMKeyPair::from_seed(&seed, KEMAlgorithm::Kyber768);
+        assert_eq!(first.public_key.len(), 1184);
+        assert_eq!(first.secret_key.expose_secret().len(), 64);
+        assert_eq!(first.public_key, second.public_key);
+        assert_eq!(
+            first.secret_key.expose_secret(),
+            second.secret_key.expose_secret()
+        );
+        assert_ne!(first.public_key, legacy.public_key);
+        assert_ne!(
+            first.secret_key.expose_secret(),
+            seed.derive_64bytes_child_seed(Some(&KYBER768_MAGIC_BYTES))
+                .expose_secret()
+        );
+    }
+
+    #[test]
+    fn mlkem_roundtrip_and_implicit_rejection() {
+        let keypair = KEMKeyPair::from_seed(&Seed::generate(), KEMAlgorithm::MLKEM768);
+        let encapsulated = Encapsulation::new(&keypair.public_key, keypair.algorithm)
+            .encapsulate()
+            .unwrap();
+        assert_eq!(encapsulated.cipher_text.len(), 1088);
+        assert_eq!(encapsulated.shared_secret.expose_secret().len(), 32);
+        let decapsulation = Decapsulation::new(&keypair.secret_key, &keypair.algorithm);
+        let shared = decapsulation
+            .decapsulate(&encapsulated.cipher_text)
+            .unwrap();
+        assert_eq!(
+            shared.shared_secret.expose_secret(),
+            encapsulated.shared_secret.expose_secret()
+        );
+
+        let mut tampered = encapsulated.cipher_text;
+        tampered[0] ^= 1;
+        let rejected = decapsulation.decapsulate(&tampered).unwrap();
+        assert_ne!(
+            rejected.shared_secret.expose_secret(),
+            encapsulated.shared_secret.expose_secret()
+        );
+        let other = KEMKeyPair::from_seed(&Seed::generate(), KEMAlgorithm::MLKEM768);
+        let wrong_key = Decapsulation::new(&other.secret_key, &other.algorithm)
+            .decapsulate(&tampered)
+            .unwrap();
+        assert_ne!(
+            wrong_key.shared_secret.expose_secret(),
+            encapsulated.shared_secret.expose_secret()
+        );
+    }
+
+    #[test]
+    fn mlkem_malformed_inputs_return_errors() {
+        let keypair = KEMKeyPair::from_seed(&Seed::generate(), KEMAlgorithm::MLKEM768);
+        for length in [0, 1, 1183, 1185] {
+            assert!(
+                Encapsulation::new(&vec![0; length], KEMAlgorithm::MLKEM768)
+                    .encapsulate()
+                    .is_err()
+            );
+        }
+        // Correct length, but coefficients outside the canonical modulus range.
+        assert!(
+            Encapsulation::new(&vec![0xff; 1184], KEMAlgorithm::MLKEM768)
+                .encapsulate()
+                .is_err()
+        );
+        for length in [0, 1, 1087, 1089] {
+            assert!(
+                Decapsulation::new(&keypair.secret_key, &keypair.algorithm)
+                    .decapsulate(&vec![0; length])
+                    .is_err()
+            );
+        }
+        for length in [0, 32, 63, 65, 2400] {
+            let secret = SecretBox::new(vec![0; length].into());
+            assert!(
+                Decapsulation::new(&secret, &KEMAlgorithm::MLKEM768)
+                    .decapsulate(&vec![0; 1088])
+                    .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn mlkem_wycheproof_known_answer() {
+        use sha2::{Digest, Sha256};
+        // C2SP/Wycheproof testvectors_v1/mlkem_768_test.json, tcId 1
+        // (CCTV/strcmp 0.1). Tests the compact seed, public key and decapsulation
+        // against independently published FIPS 203 values, not a self-roundtrip.
+        let seed = BASE64_STANDARD.decode("y/xEBdGyo6OGyUwl4PLV9e6SywOI/01qoEIjCG1Rw/0kdS2hTJ/DuK4NnkqLEBa42Pxp4inAPqLvCKSuDP/Dfw==").unwrap();
+        let key = ml_kem::DecapsulationKey::<MlKem768>::from_seed(
+            ml_kem::Seed::try_from(seed.as_slice()).unwrap(),
+        );
+        assert_eq!(
+            BASE64_STANDARD.encode(Sha256::digest(key.encapsulation_key().to_bytes())),
+            "Z/4stgdo1VdYxnv9WEJpLe2xRRPVgcSNss0635RWgQY="
+        );
+        let ciphertext = BASE64_STANDARD
+            .decode(include_str!("testdata/wycheproof-mlkem768-tc1.b64").trim())
+            .unwrap();
+        let secret = SecretBox::new(seed.into());
+        let result = Decapsulation::new(&secret, &KEMAlgorithm::MLKEM768)
+            .decapsulate(&ciphertext)
+            .unwrap();
+        assert_eq!(
+            BASE64_STANDARD.encode(result.shared_secret.expose_secret()),
+            "dsELsdhtltfrGOKYNj5R93KOET9FXffRUBeUDtNUFFE="
+        );
+    }
 
     #[test]
     fn kyber_keypair_from_seed() {
@@ -341,7 +478,12 @@ mod tests {
         let sender_shared_secret = sender_dh.calculate_shared_key().unwrap();
 
         let reciever_keypair = DHKeyPair::from_secret_key(
-            &SecretBox::new(BASE64_STANDARD.decode(X25519_RECV_SECRET_KEY).unwrap().into()),
+            &SecretBox::new(
+                BASE64_STANDARD
+                    .decode(X25519_RECV_SECRET_KEY)
+                    .unwrap()
+                    .into(),
+            ),
             DHAlgorithm::X25519,
         )
         .unwrap();

@@ -192,7 +192,7 @@ impl Encryptor {
         let unsigned_header_bytes = unsigned_header.encode();
         let signed_message = merge_signed_message(&unsigned_header_bytes, &plaintext_checksum);
         let signature = signing::Signing::new(self.0.clone())
-            .sign_detached(&signed_message)
+            .sign_detached(&signed_message)?
             .signature;
 
         let mut header = unsigned_header;

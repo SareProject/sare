@@ -1,7 +1,6 @@
 use std::fmt;
 
 use ed25519_compact::Error as X25519Error;
-use safe_pqc_kyber::KyberError;
 
 #[derive(Debug)]
 pub enum ErrSection {
@@ -47,15 +46,6 @@ impl fmt::Display for HybridKEMError {
                 write!(f, "Invalid public key in {}", section)
             }
             HybridKEMError::Unexpected => write!(f, "Unexpected error"),
-        }
-    }
-}
-
-impl From<KyberError> for HybridKEMError {
-    fn from(err: KyberError) -> Self {
-        match err {
-            KyberError::Decapsulation => HybridKEMError::Decapsulation(ErrSection::KEM),
-            KyberError::InvalidInput => HybridKEMError::InvalidInput(ErrSection::KEM),
         }
     }
 }

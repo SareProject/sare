@@ -1,8 +1,4 @@
-use std::{
-    fs::{self, File},
-    io::{Cursor, Read},
-    time::Duration,
-};
+use std::{fs, io::Cursor, time::Duration};
 
 use argh::FromArgs;
 use colored::*;
@@ -10,7 +6,7 @@ use indicatif::ProgressBar;
 use sare_lib::{
     certificate::Certificate,
     format::certificate::Issuer,
-    keys::{HybridKEMAlgorithm, HybridSignAlgorithm, MasterKey, SharedPublicKey},
+    keys::{HybridKEMAlgorithm, HybridSignAlgorithm, MasterKey},
 };
 use secrecy::{ExposeSecret, SecretBox};
 
@@ -38,15 +34,19 @@ struct GenerateMasterkey {
     #[argh(switch)]
     unencrypted_keyfiles: Option<bool>,
 
-    /// generates public keys without validation certificate (Not recommended)
+    /// omit validation (the default); cannot be combined with --validation-issuer
     #[argh(switch)]
     no_validation_cert: Option<bool>,
 
-    /// hybrid KEM algorithm
+    /// explicitly endorse the new key using this existing master key id
+    #[argh(option)]
+    validation_issuer: Option<String>,
+
+    /// hybrid KEM algorithm: X25519_MLKEM768 (default) or legacy X25519_KYBER768
     #[argh(option)]
     hybrid_kem_algorithm: Option<String>,
 
-    /// hybrid Sign algorithm
+    /// signing: ED25519_MLDSA65 (default), ED25519_FALCON512, or legacy ED25519_DILITHIUM3
     #[argh(option)]
     hybrid_sign_algorithm: Option<String>,
 }
@@ -116,16 +116,11 @@ impl MasterkeyCommand {
                 key.public_key_id
             );
 
-            let mut public_key_file = File::open(
-                sare_directory
-                    .join("public_keys")
-                    .join(format!("PUB_{}.pem", key.public_key_id)),
-            )?;
-
-            let mut public_key_pem_content = String::new();
-            public_key_file.read_to_string(&mut public_key_pem_content)?;
-
-            let shared_public_key = SharedPublicKey::from_pem(public_key_pem_content)?;
+            let publickey_path = sare_directory
+                .join("public_keys")
+                .join(format!("PUB_{}.pem", key.public_key_id));
+            let shared_public_key =
+                common::load_public_key_with_validation(&publickey_path, &sare_directory)?;
             let validation_cert = shared_public_key.validation_certificate;
 
             if let Some(validation_data) = validation_cert {
@@ -133,7 +128,7 @@ impl MasterkeyCommand {
                     common::format_expiry_date(validation_data.certificate.expiry_date);
                 println!(
                     "   {} {} (expires: {})",
-                    "✔ Validation:".bright_green(),
+                    "Certificate issuer (not a trust verdict):".bright_green(),
                     validation_data.certificate.issuer.to_string(),
                     expiry_date
                 );
@@ -187,6 +182,15 @@ impl MasterkeyCommand {
                 fs::remove_file(masterkey_file)?;
                 fs::remove_file(publickey_file)?;
                 fs::remove_file(revoc_file)?;
+                let validation = common::validation_path(
+                    &sare_directory,
+                    &masterkey.get_fullchain_public_fingerprint(),
+                );
+                match fs::remove_file(validation) {
+                    Ok(()) => {}
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(err) => return Err(err.into()),
+                }
 
                 progress.finish_with_message("✅ Key files removed");
             }
@@ -226,13 +230,13 @@ impl MasterkeyCommand {
             .join("public_keys")
             .join(format!("PUB_{fullchain_fingerprint}.pem"));
 
-        let publickey_pem_content = fs::read_to_string(publickey_file)?;
-        let shared_public_key = SharedPublicKey::from_pem(publickey_pem_content)?;
+        let shared_public_key =
+            common::load_public_key_with_validation(&publickey_file, &sare_directory)?;
 
         if let Some(validation_cert) = shared_public_key.validation_certificate {
             println!(
                 "{} {} (expires: {})",
-                "✔ Validation:".bright_green(),
+                "Certificate issuer (not a trust verdict):".bright_green(),
                 validation_cert.certificate.issuer.to_string(),
                 common::format_expiry_date(validation_cert.certificate.expiry_date)
             );
@@ -245,6 +249,11 @@ impl MasterkeyCommand {
     }
 
     fn generate_masterkey(&self, generate: &GenerateMasterkey) -> Result<(), SareCLIError> {
+        if generate.no_validation_cert.unwrap_or(false) && generate.validation_issuer.is_some() {
+            return Err(SareCLIError::Unexpected(
+                "--no-validation-cert conflicts with --validation-issuer".into(),
+            ));
+        }
         let masterkey = MasterKey::generate(
             HybridKEMAlgorithm::from_string(
                 generate
@@ -263,12 +272,11 @@ impl MasterkeyCommand {
         let fullchain_fingerprint = hex::encode_upper(masterkey.get_fullchain_public_fingerprint());
         let keyid = hex::encode_upper(masterkey.get_fullchain_private_fingerprint());
 
-        let issuer_name = common::get_confirmed_input("Full Name: ")?;
-        let issuer_email = common::get_confirmed_input("Email: ")?;
+        let issuer_name =
+            common::get_confirmed_input("Owner full name (for revocation certificate): ")?;
+        let issuer_email =
+            common::get_confirmed_input("Owner email (for revocation certificate): ")?;
         let issuer = Issuer::new(issuer_name, issuer_email);
-        let expiry_duration = common::human_readable_duration_to_timestamp(
-            &common::get_confirmed_input("Key is valid for? (e.g. 1y, 6m, 30d): ")?,
-        )?;
 
         let sare_directory = common::prepare_sare_directory()?;
         let temp_dir = sare_directory.join(".temp");
@@ -297,27 +305,23 @@ impl MasterkeyCommand {
         // Export public key
         let mut public_buffer = Cursor::new(Vec::new());
         masterkey.export_public(&mut public_buffer)?;
-        if !generate.no_validation_cert.unwrap_or(false) {
-            // A validation certificate is only meaningful when it is issued by
-            // another key of the local wallet, it can never be self-signed
-            let sare_db = SareDB::import_from_json_file()?;
-
-            if sare_db.key_associations.is_empty() {
-                println!(
-                    "{}",
-                    "⚠ No issuer master key found, skipping the validation certificate".yellow()
-                );
-            } else {
-                let issuer_masterkey = common::get_master_key_from_cli(&None)?;
-                let validation_certificate = Certificate::new_validation(
-                    issuer_masterkey,
-                    &masterkey,
-                    expiry_duration,
-                    &issuer,
-                )?;
-                validation_certificate.export(&mut public_buffer)?;
-            }
-        }
+        let validation = if let Some(issuer_id) = &generate.validation_issuer {
+            let issuer_masterkey =
+                common::get_master_key_from_cli(&Some(issuer_id.to_ascii_uppercase()))?;
+            let name = common::get_confirmed_input("Validation issuer full name: ")?;
+            let email = common::get_confirmed_input("Validation issuer email: ")?;
+            let expires = common::human_readable_duration_to_timestamp(
+                &common::get_confirmed_input("Validation certificate valid for? (e.g. 1y, 30d): ")?,
+            )?;
+            Some(Certificate::new_validation(
+                issuer_masterkey,
+                &masterkey,
+                expires,
+                &Issuer::new(name, email),
+            )?)
+        } else {
+            None
+        };
 
         // Export revocation file
         let revocation_path_temp = temp_dir
@@ -353,6 +357,17 @@ impl MasterkeyCommand {
         fs::rename(public_path_temp, public_final)?;
         fs::rename(revocation_path_temp, revocation_final)?;
 
+        if let Some(certificate) = &validation {
+            let path = common::validation_path(
+                &sare_directory,
+                &masterkey.get_fullchain_public_fingerprint(),
+            );
+            let mut output = common::AtomicOutput::new(&path)?;
+            certificate.export(output.file())?;
+            output.commit()?;
+            println!("Validation certificate: {}", path.display());
+        }
+
         // Insert to DB
         let associated_key = db::SareDBAssociatedKey::new(
             &fullchain_fingerprint,
@@ -370,11 +385,12 @@ impl MasterkeyCommand {
             fullchain_fingerprint
         );
         println!("   {} {}", "Master Key ID:".cyan(), keyid);
-        println!(
-            "   {} {}",
-            "Expires:".cyan(),
-            common::format_expiry_date(expiry_duration)
-        );
+        if let Some(certificate) = validation {
+            println!(
+                "   Validation certificate expires: {}",
+                common::format_expiry_date(certificate.certificate.expiry_date)
+            );
+        }
 
         Ok(())
     }

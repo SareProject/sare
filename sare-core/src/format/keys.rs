@@ -1,6 +1,9 @@
+mod legacy;
+
 use secrecy::{ExposeSecret, SecretBox, SecretString};
 use serde::{Deserialize, Serialize};
 
+use super::compact::*;
 use super::{EncodablePublic, EncodableSecret};
 
 use crate::format::FormatError;
@@ -36,12 +39,20 @@ impl SignaturePublicKeyFormat {
 
 impl EncodablePublic for SignaturePublicKeyFormat {
     fn encode_bson(&self) -> Vec<u8> {
-        bson::ser::serialize_to_vec(&self).unwrap()
+        bson::ser::serialize_to_vec(&SigningPublicV3 {
+            format_version: FORMAT_VERSION,
+            signing: self.into(),
+        })
+        .unwrap()
     }
 
     fn decode_bson(bson_data: &[u8]) -> Result<Self, FormatError> {
-        let public_key = bson::de::deserialize_from_slice::<SignaturePublicKeyFormat>(bson_data)?;
-        Ok(public_key)
+        if is_versioned(bson_data)? {
+            let wire: SigningPublicV3 = bson::de::deserialize_from_slice(bson_data)?;
+            check_version(wire.format_version)?;
+            return Ok(wire.signing.into());
+        }
+        legacy::decode(bson_data)
     }
 
     fn encode_pem(&self) -> String {
@@ -78,12 +89,20 @@ impl EncryptionPublicKeyFormat {
 
 impl EncodablePublic for EncryptionPublicKeyFormat {
     fn encode_bson(&self) -> Vec<u8> {
-        bson::ser::serialize_to_vec(&self).unwrap()
+        bson::ser::serialize_to_vec(&EncryptionPublicV3 {
+            format_version: FORMAT_VERSION,
+            encryption: self.into(),
+        })
+        .unwrap()
     }
 
     fn decode_bson(bson_data: &[u8]) -> Result<Self, FormatError> {
-        let public_key = bson::de::deserialize_from_slice::<EncryptionPublicKeyFormat>(bson_data)?;
-        Ok(public_key)
+        if is_versioned(bson_data)? {
+            let wire: EncryptionPublicV3 = bson::de::deserialize_from_slice(bson_data)?;
+            check_version(wire.format_version)?;
+            return Ok(wire.encryption.into());
+        }
+        legacy::decode(bson_data)
     }
 
     fn encode_pem(&self) -> String {
@@ -107,12 +126,15 @@ pub struct FullChainPublicKeyFormat {
 
 impl EncodablePublic for FullChainPublicKeyFormat {
     fn encode_bson(&self) -> Vec<u8> {
-        bson::ser::serialize_to_vec(&self).unwrap()
+        bson::ser::serialize_to_vec(&FullChainV3::from(self)).unwrap()
     }
 
     fn decode_bson(bson_data: &[u8]) -> Result<Self, FormatError> {
-        let public_key = bson::de::deserialize_from_slice::<FullChainPublicKeyFormat>(bson_data)?;
-        Ok(public_key)
+        if is_versioned(bson_data)? {
+            let wire: FullChainV3 = bson::de::deserialize_from_slice(bson_data)?;
+            return wire.into_key();
+        }
+        legacy::decode(bson_data)
     }
 
     fn encode_pem(&self) -> String {

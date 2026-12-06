@@ -26,7 +26,7 @@ impl Default for HybridSignAlgorithm {
     fn default() -> Self {
         HybridSignAlgorithm {
             ec_algorithm: ECAlgorithm::Ed25519,
-            pq_algorithm: PQAlgorithm::Dilithium3,
+            pq_algorithm: PQAlgorithm::MLDSA65,
         }
     }
 }
@@ -34,6 +34,11 @@ impl Default for HybridSignAlgorithm {
 impl HybridSignAlgorithm {
     pub fn from_string(algo: String) -> Self {
         match algo.to_ascii_uppercase().as_str() {
+            "ED25519_MLDSA65" => HybridSignAlgorithm::default(),
+            "ED25519_FALCON512" => HybridSignAlgorithm {
+                ec_algorithm: ECAlgorithm::Ed25519,
+                pq_algorithm: PQAlgorithm::Falcon512,
+            },
             "ED25519_DILITHIUM3" => HybridSignAlgorithm {
                 ec_algorithm: ECAlgorithm::Ed25519,
                 pq_algorithm: PQAlgorithm::Dilithium3,
@@ -53,7 +58,7 @@ impl Default for HybridKEMAlgorithm {
     fn default() -> Self {
         HybridKEMAlgorithm {
             dh_algorithm: DHAlgorithm::X25519,
-            kem_algorithm: KEMAlgorithm::Kyber768,
+            kem_algorithm: KEMAlgorithm::MLKEM768,
         }
     }
 }
@@ -61,6 +66,7 @@ impl Default for HybridKEMAlgorithm {
 impl HybridKEMAlgorithm {
     pub fn from_string(algo: String) -> Self {
         match algo.to_ascii_uppercase().as_str() {
+            "X25519_MLKEM768" => HybridKEMAlgorithm::default(),
             "X25519_KYBER768" => HybridKEMAlgorithm {
                 dh_algorithm: DHAlgorithm::X25519,
                 kem_algorithm: KEMAlgorithm::Kyber768,
@@ -375,10 +381,28 @@ impl SharedPublicKey {
 
         output.write_all(fullchain_public_key.encode_pem().as_bytes())?;
 
-        if let Some(validation_certificate) = &self.validation_certificate {
-            validation_certificate.export(output)?;
-        }
-
         Ok(fullchain_public_key.calculate_fingerprint())
+    }
+
+    /// Attach a separately supplied endorsement only if it authenticates this
+    /// exact subject. This validates possession, not trust in the issuer.
+    pub fn attach_validation_certificate(
+        &mut self,
+        certificate: Certificate,
+    ) -> Result<(), SareError> {
+        if certificate.get_subject_fingerprint()
+            != Some(&self.fullchain_public_key.calculate_fingerprint())
+        {
+            return Err(SareError::Unexpected(
+                "Validation certificate belongs to a different subject".into(),
+            ));
+        }
+        if !certificate.verify()? {
+            return Err(SareError::Unexpected(
+                "Invalid validation certificate signature".into(),
+            ));
+        }
+        self.validation_certificate = Some(certificate);
+        Ok(())
     }
 }

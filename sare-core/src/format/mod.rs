@@ -1,6 +1,7 @@
 use secrecy::{SecretString, SecretBox};
 
 pub mod certificate;
+pub mod compact;
 pub mod encryption;
 pub mod error;
 pub mod header;
