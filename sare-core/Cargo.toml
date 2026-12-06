@@ -32,7 +32,7 @@ pem = "4.0.0"
 safe_pqc_kyber = { version = "0.6.3", features = ["std", "rand", "kyber768"] }
 rand = "0.10.3"
 # Legacy Kyber and fn-dsa 0.3 expect the rand_core 0.6 traits.
-rand_core = "0.6.4"
+rand_core = "0.10.1"
 scrypt = "0.12.0"
 secrecy = { version = "0.10.3" }
 serde = { version = "1.0.229", features = ["derive"] }
