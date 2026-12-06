@@ -1,13 +1,14 @@
+mod legacy;
+
 use std::str::FromStr;
 
-use super::{EncodablePublic, FormatError};
 use serde::{Deserialize, Serialize};
 
 pub const CERTIFICATE_PEM_TAG: &str = "SARE CERTIFICATE";
 pub const REVOCATION_PEM_TAG: &str = "SARE REVOCATION CERTIFICATE";
 pub const VALIDATION_PEM_TAG: &str = "SARE VALIDATION CERTIFICATE";
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Issuer {
     pub name: String,
     pub email: String,
@@ -36,7 +37,7 @@ impl Issuer {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RevocationReason {
     Compromised,
     NoReasonSpecified,
@@ -54,25 +55,25 @@ impl FromStr for RevocationReason {
     }
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RevocationCertificateFormat {
     pub revocation_date: u64,
     pub revocation_reason: RevocationReason,
     pub fullchain_fingerprint: [u8; 32],
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ValidationCertificateFormat {
     pub fullchain_public_key_fingerprint: [u8; 32],
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CertificateType {
     Revocation(RevocationCertificateFormat),
     Validation(ValidationCertificateFormat),
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CertificateFormat {
     pub issuer: Issuer,
     pub expiry_date: Option<u64>,
@@ -93,33 +94,5 @@ impl CertificateFormat {
             CertificateType::Validation(validation_format) => Some(validation_format),
             _ => None,
         }
-    }
-}
-
-impl EncodablePublic for CertificateFormat {
-    fn encode_bson(&self) -> Vec<u8> {
-        bson::ser::serialize_to_vec(&self).unwrap()
-    }
-
-    fn decode_bson(bson_data: &[u8]) -> Result<Self, FormatError> {
-        let public_key = bson::de::deserialize_from_slice::<CertificateFormat>(bson_data).unwrap();
-        Ok(public_key)
-    }
-
-    fn encode_pem(&self) -> String {
-        let tag = match self.certificate_type {
-            CertificateType::Revocation(_) => REVOCATION_PEM_TAG,
-            CertificateType::Validation(_) => VALIDATION_PEM_TAG,
-        };
-
-        let pem = pem::Pem::new(tag, self.encode_bson().as_slice());
-        pem::encode(&pem)
-    }
-
-    fn decode_pem(pem_public_key: &str) -> Result<Self, FormatError> {
-        let pem = pem::parse(pem_public_key)?;
-
-        let bson_data = pem.contents();
-        Self::decode_bson(bson_data)
     }
 }

@@ -67,6 +67,13 @@ Documentation for SARE, including use of CLI, libraries, formatting standards, a
 
 ## Installation and usage
 
+Public-key exports now use compact v3 BSON binary encoding, with validation
+certificates stored separately. A Falcon-512 + ML-KEM-768 public PEM is about
+3.3 KiB. Ordinary key generation no longer asks for an older endorsement key;
+use `--validation-issuer <master-key-id>` explicitly when wanted. Existing
+fingerprints and legacy readers are preserved. See the
+[v3 format and migration notes](docs/compact-format-v3.md).
+
 SARE can be used as a CLI tool or integrated into your Rust projects via the libraries.
 
 * For **quick examples and installation instructions**, see the individual component READMEs:

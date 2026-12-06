@@ -1,3 +1,5 @@
+mod legacy;
+
 use std::io::{Read, Write};
 
 pub use sare_core::format::{
@@ -8,8 +10,16 @@ use sare_core::format::{
         CertificateType, Issuer, RevocationCertificateFormat, RevocationReason,
         ValidationCertificateFormat,
     },
+    compact::{
+        self, CertificateEnvelopeV3, CertificatePayloadV3, CertificateSignaturesV3, FullChainV3,
+    },
     keys::SignaturePublicKeyFormat,
-    signature::SignatureHeaderFormat,
+    signature::{SignatureHeaderFormat, SignatureMetadataFormat},
+};
+use sare_core::{
+    bson,
+    format::error::FormatError,
+    hybrid_sign::{ECSignature, PQSignature},
 };
 
 use crate::{SareError, keys::MasterKey};
@@ -23,13 +33,31 @@ pub struct Certificate {
 impl Certificate {
     /// Create a new attached-signed certificate from a master key and certificate format
     pub fn new(masterkey: MasterKey, certificate: CertificateFormat) -> Result<Self, SareError> {
-        let encoded_certificate = certificate.encode_bson();
-        let signed_certificate =
-            super::signing::Signing::new(masterkey.clone()).sign_attached(&encoded_certificate)?;
-
+        let payload = bson::ser::serialize_to_vec(&CertificatePayloadV3::from(&certificate))
+            .map_err(FormatError::from)?;
+        let fullchain = masterkey.get_fullchain_public_key();
+        let fingerprint = fullchain.calculate_fingerprint();
+        let message = certificate_transcript(&payload, &fingerprint);
+        let (ec, pq) = masterkey.get_signing_keypair();
+        let signature = SignatureHeaderFormat {
+            version: compact::FORMAT_VERSION,
+            signature: SignatureFormat {
+                signature_metadata: Some(SignatureMetadataFormat {
+                    ec_algorithm: ec.algorithm,
+                    pq_algorithm: pq.algorithm,
+                }),
+                ec_signature: ECSignature::new(&ec).hash_and_sign(&message),
+                pq_signature: PQSignature::new(&pq).hash_and_sign(&message)?,
+                ec_public_key: ec.public_key,
+                pq_public_key: pq.public_key,
+                message: Some(payload),
+                fullchain_fingerprint: fingerprint,
+                fullchain_public_key: Some(fullchain),
+            },
+        };
         Ok(Self {
             certificate,
-            signature: signed_certificate,
+            signature,
         })
     }
 
@@ -115,56 +143,145 @@ impl Certificate {
         if self.is_expired(now_timestamp) {
             return Ok(false);
         }
-
-        let raw_message = self.signature.signature.message.as_ref().ok_or_else(|| {
-            SareError::IoError("Attached signature is missing the message".into())
-        })?;
-
-        super::signing::Signing::verify_with_public_keys(
-            &self.signature,
-            raw_message,
-            issuer_signature_public_key,
-        )
+        let signature = &self.signature.signature;
+        let Some(metadata) = &signature.signature_metadata else {
+            return Ok(false);
+        };
+        if signature.ec_public_key != issuer_signature_public_key.ec_public_key
+            || signature.pq_public_key != issuer_signature_public_key.pq_public_key
+            || metadata.ec_algorithm != issuer_signature_public_key.ec_algorithm
+            || metadata.pq_algorithm != issuer_signature_public_key.pq_algorithm
+        {
+            return Ok(false);
+        }
+        self.verify()
     }
 
     /// Encode the certificate as PEM with proper tag
-    fn encode_pem(&self) -> String {
+    fn encode_pem(&self) -> Result<String, SareError> {
         let tag = match self.certificate.certificate_type {
             CertificateType::Revocation(_) => sare_core::format::certificate::REVOCATION_PEM_TAG,
             CertificateType::Validation(_) => sare_core::format::certificate::VALIDATION_PEM_TAG,
         };
 
-        let pem = sare_core::pem::Pem::new(tag, self.signature.encode_with_magic_byte().as_slice());
-        sare_core::pem::encode(&pem)
+        let encoded = if self.signature.version == compact::FORMAT_VERSION {
+            let signature = &self.signature.signature;
+            let fullchain = signature.fullchain_public_key.as_ref().ok_or_else(|| {
+                SareError::Unexpected("Certificate is missing signer keys".into())
+            })?;
+            let payload = signature.message.as_ref().ok_or_else(|| {
+                SareError::Unexpected("Certificate is missing its payload".into())
+            })?;
+            let envelope = CertificateEnvelopeV3 {
+                format_version: compact::FORMAT_VERSION,
+                payload: payload.clone(),
+                signer_public_key: FullChainV3::from(fullchain),
+                signatures: CertificateSignaturesV3 {
+                    classical: signature.ec_signature.clone(),
+                    pq: signature.pq_signature.clone(),
+                },
+            };
+            bson::ser::serialize_to_vec(&envelope).map_err(FormatError::from)?
+        } else {
+            legacy::encode(self)
+        };
+        Ok(sare_core::pem::encode(&sare_core::pem::Pem::new(
+            tag, encoded,
+        )))
     }
 
     /// Export certificate as PEM to a writer
     pub fn export<W: Write>(&self, mut output: W) -> Result<(), SareError> {
-        let pem_encoded = self.encode_pem();
+        let pem_encoded = self.encode_pem()?;
         output.write_all(pem_encoded.as_bytes())?;
         Ok(())
     }
 
     /// Decode a certificate from BSON bytes
     pub fn decode_bson(signature_data: &[u8]) -> Result<Self, SareError> {
-        let signature_header = SignatureHeaderFormat::decode_with_magic_byte(signature_data)?;
-        let signature = &signature_header.signature;
-
-        let raw_message = signature.message.as_ref().ok_or_else(|| {
-            SareError::IoError("Attached signature is missing the message".into())
-        })?;
-
-        let certificate = CertificateFormat::decode_bson(raw_message)?;
-
-        Ok(Self {
-            certificate,
-            signature: signature_header,
-        })
+        if !legacy::is_encoded(signature_data) {
+            if !compact::is_versioned(signature_data)? {
+                return Err(SareError::Unexpected(
+                    "Missing certificate format version".into(),
+                ));
+            }
+            let envelope: CertificateEnvelopeV3 =
+                bson::de::deserialize_from_slice(signature_data).map_err(FormatError::from)?;
+            compact::check_version(envelope.format_version)?;
+            let fullchain = envelope.signer_public_key.into_key()?;
+            let payload: CertificatePayloadV3 =
+                bson::de::deserialize_from_slice(&envelope.payload).map_err(FormatError::from)?;
+            let certificate = payload.into_certificate()?;
+            let key = &fullchain.signature_public_key;
+            let signature = SignatureHeaderFormat {
+                version: compact::FORMAT_VERSION,
+                signature: SignatureFormat {
+                    signature_metadata: Some(SignatureMetadataFormat {
+                        ec_algorithm: key.ec_algorithm,
+                        pq_algorithm: key.pq_algorithm,
+                    }),
+                    ec_public_key: key.ec_public_key.clone(),
+                    pq_public_key: key.pq_public_key.clone(),
+                    message: Some(envelope.payload),
+                    ec_signature: envelope.signatures.classical,
+                    pq_signature: envelope.signatures.pq,
+                    fullchain_fingerprint: fullchain.calculate_fingerprint(),
+                    fullchain_public_key: Some(fullchain),
+                },
+            };
+            return Ok(Self {
+                certificate,
+                signature,
+            });
+        }
+        legacy::decode(signature_data)
     }
 
     /// Verify the attached signature
     pub fn verify(&self) -> Result<bool, SareError> {
-        super::signing::Signing::verify_attached(&self.signature)
+        let signature = &self.signature.signature;
+        let payload = signature
+            .message
+            .as_ref()
+            .ok_or_else(|| SareError::Unexpected("Certificate is missing its payload".into()))?;
+        if self.signature.version != compact::FORMAT_VERSION {
+            return legacy::verify(self);
+        }
+        let decoded: CertificatePayloadV3 =
+            bson::de::deserialize_from_slice(payload).map_err(FormatError::from)?;
+        if decoded.into_certificate()? != self.certificate {
+            return Ok(false);
+        }
+        let Some(fullchain) = &signature.fullchain_public_key else {
+            return Ok(false);
+        };
+        let Some(metadata) = &signature.signature_metadata else {
+            return Ok(false);
+        };
+        let key = &fullchain.signature_public_key;
+        let fingerprint = fullchain.calculate_fingerprint();
+        if fingerprint != signature.fullchain_fingerprint
+            || key.ec_public_key != signature.ec_public_key
+            || key.pq_public_key != signature.pq_public_key
+            || key.ec_algorithm != metadata.ec_algorithm
+            || key.pq_algorithm != metadata.pq_algorithm
+        {
+            return Ok(false);
+        }
+        let message = certificate_transcript(payload, &fingerprint);
+        let ec_valid = ECSignature::hash_and_verify(
+            &key.ec_algorithm,
+            &key.ec_public_key,
+            &message,
+            &signature.ec_signature,
+        )?;
+        let pq_valid = PQSignature::hash_and_verify(
+            &key.pq_algorithm,
+            &key.pq_public_key,
+            &message,
+            &signature.pq_signature,
+        )?;
+        Ok(ec_valid && pq_valid)
     }
 
     /// Import a PEM-encoded certificate from a reader
@@ -174,7 +291,28 @@ impl Certificate {
 
         let pem =
             sare_core::pem::parse(pem_string).map_err(|e| SareError::IoError(e.to_string()))?;
-
-        Self::decode_bson(pem.contents())
+        let certificate = Self::decode_bson(pem.contents())?;
+        let expected = match certificate.certificate.certificate_type {
+            CertificateType::Validation(_) => sare_core::format::certificate::VALIDATION_PEM_TAG,
+            CertificateType::Revocation(_) => sare_core::format::certificate::REVOCATION_PEM_TAG,
+        };
+        if pem.tag() != expected {
+            return Err(SareError::Unexpected(
+                "Certificate PEM tag does not match its type".into(),
+            ));
+        }
+        Ok(certificate)
     }
+}
+
+/// Exact v3 signing input: domain || version(u32 LE) || signer fingerprint(32)
+/// || payload length(u64 LE) || original payload bytes. No BSON reserialization
+/// is used to reconstruct the authenticated input on verification.
+fn certificate_transcript(payload: &[u8], fingerprint: &[u8; 32]) -> Vec<u8> {
+    let mut message = b"SARE/certificate/v3\0".to_vec();
+    message.extend_from_slice(&compact::FORMAT_VERSION.to_le_bytes());
+    message.extend_from_slice(fingerprint);
+    message.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+    message.extend_from_slice(payload);
+    message
 }

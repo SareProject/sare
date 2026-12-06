@@ -10,11 +10,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Add compact v3 public-key and certificate envelopes using BSON binary fields. Certificates include the signer bundle once and authenticate a domain-separated version/payload/fingerprint transcript. Retain legacy key and certificate readers without weakening signature identity checks.
+- Store validation certificates separately as `validations/VALID_<subject-fingerprint>.asc`. Add explicit `masterkey generate --validation-issuer <id>` and `recipient add --validation-cert <path>`; ordinary generation no longer selects an older key. Key list/info loads separate certificates, and recipient trust uses local public keys without unlocking private keys.
 - Add opt-in `ED25519_FALCON512` using exact-pinned pure-Rust `fn-dsa` 0.3.0 in original round-3 Falcon mode (not prospective FN-DSA). Use a separate deterministic key-derivation domain, 666-byte padded PQ signatures, fallible OS-seeded signing randomness and a production signature self-check. ML-DSA-65 remains the default; Falcon-512 targets category 1 and no independent audit of this Rust implementation has been verified.
 - Add X25519 + ML-KEM-768 (FIPS 203) using RustCrypto `ml-kem` with secret-key zeroization enabled, distinct algorithm metadata and domain-separated deterministic key derivation.
 - Add Ed25519 + ML-DSA-65 using RustCrypto `ml-dsa` 0.1.2 with zeroization enabled, a distinct 32-byte seed-derivation domain, and hedged signing with context `SARE/ML-DSA-65/v1`. Preserve SARE's external SHA3-256 prehash; this is not HashML-DSA. The upstream implementation has not been independently audited.
 
 ### Changed
+- Public-key exports no longer bundle validation certificates. Export them explicitly with `Certificate::export`; existing key fingerprints and master-key storage remain unchanged. General signatures and encrypted-file formats remain v2. See `docs/compact-format-v3.md` for wire details and compatibility.
 - Default newly generated keys to `X25519_MLKEM768`. Keep `X25519_KYBER768` selectable for legacy use and preserve existing Kyber key derivation, fingerprints and decryption. Existing keys are not converted; older clients need an upgrade to read ML-KEM keys and files.
 - Default newly generated signing keys to `ED25519_MLDSA65`. Retain `ED25519_DILITHIUM3` for legacy keys, signing and verification without changing their derivation or identities. Existing restrictions on unbound legacy signatures remain in place.
 - **Breaking API change:** PQ signing methods, attached/detached signing, and certificate creation/revocation now return `Result` so signing failures propagate through encryption and CLI operations rather than panicking.

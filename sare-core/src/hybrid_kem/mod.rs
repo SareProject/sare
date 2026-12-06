@@ -1,10 +1,10 @@
 pub mod error;
+mod legacy_kem;
 
 use crate::seed::Seed;
 
 use ed25519_compact::x25519;
 use ml_kem::{Decapsulate, Encapsulate, KeyExport, MlKem768, TryKeyInit};
-use safe_pqc_kyber as pqc_kyber;
 use secrecy::{ExposeSecret, SecretBox};
 use zeroize::Zeroizing;
 
@@ -14,7 +14,6 @@ use std::string::ToString;
 use crate::hybrid_kem::error::*;
 
 const X25519_MAGIC_BYTES: [u8; 4] = [25, 85, 2, 0]; // 0x25519 in LittleEndian
-const KYBER768_MAGIC_BYTES: [u8; 4] = [104, 7, 0, 0]; // 0x768 in LittleEndian
 const MLKEM768_DOMAIN: &[u8] = b"SARE/ML-KEM-768/FIPS-203/v1";
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -127,17 +126,7 @@ pub struct KEMKeyPair {
 impl KEMKeyPair {
     pub fn from_seed(seed: &Seed, kem_algorithm: KEMAlgorithm) -> Self {
         match kem_algorithm {
-            KEMAlgorithm::Kyber768 => {
-                let child_seed = seed.derive_64bytes_child_seed(Some(&KYBER768_MAGIC_BYTES));
-                // Because the size of the child_seed is fixed it won't return errors
-                let keypair = pqc_kyber::derive(child_seed.expose_secret()).unwrap();
-
-                KEMKeyPair {
-                    public_key: keypair.public.to_vec(),
-                    secret_key: SecretBox::new(keypair.secret.to_vec().into()),
-                    algorithm: kem_algorithm,
-                }
-            }
+            KEMAlgorithm::Kyber768 => legacy_kem::keypair_from_seed(seed),
             KEMAlgorithm::MLKEM768 => {
                 let child_seed = seed.derive_64bytes_child_seed(Some(MLKEM768_DOMAIN));
                 let ml_seed = Zeroizing::new(
@@ -177,15 +166,7 @@ impl Encapsulation {
 
     pub fn encapsulate(&self) -> Result<EncapsulatedSecret, HybridKEMError> {
         match self.algorithm {
-            KEMAlgorithm::Kyber768 => {
-                // safe_pqc_kyber still expects the rand_core 0.6 RngCore traits
-                let (cipher_text, shared_secret) =
-                    pqc_kyber::encapsulate(&self.public_key, &mut rand_core::OsRng)?;
-                Ok(EncapsulatedSecret {
-                    shared_secret: SecretBox::new(shared_secret.to_vec().into()),
-                    cipher_text: cipher_text.to_vec(),
-                })
-            }
+            KEMAlgorithm::Kyber768 => legacy_kem::encapsulate(&self.public_key),
             KEMAlgorithm::MLKEM768 => {
                 // Checks both the length and FIPS 203 public-key modulus bounds.
                 let public_key =
@@ -222,13 +203,7 @@ impl<'a> Decapsulation<'a> {
 
     pub fn decapsulate(&self, cipher_text: &[u8]) -> Result<DecapsulatedSecret, HybridKEMError> {
         match self.algorithm {
-            KEMAlgorithm::Kyber768 => {
-                let shared_secret =
-                    pqc_kyber::decapsulate(cipher_text, self.secret_key.expose_secret())?;
-                Ok(DecapsulatedSecret {
-                    shared_secret: SecretBox::new(shared_secret.to_vec().into()),
-                })
-            }
+            KEMAlgorithm::Kyber768 => legacy_kem::decapsulate(self.secret_key, cipher_text),
             KEMAlgorithm::MLKEM768 => {
                 let seed = Zeroizing::new(
                     ml_kem::Seed::try_from(self.secret_key.expose_secret())
@@ -280,6 +255,7 @@ impl HybridKEM {
 
 #[cfg(test)]
 mod tests {
+    use super::legacy_kem::KYBER768_MAGIC_BYTES;
     use super::*;
     use base64::prelude::*;
 

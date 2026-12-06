@@ -8,7 +8,10 @@ use std::{
 use chrono::DateTime;
 use colored::*;
 use rpassword;
-use sare_lib::keys::{MasterKey, SharedPublicKey};
+use sare_lib::{
+    certificate::Certificate,
+    keys::{MasterKey, SharedPublicKey},
+};
 use secrecy::{ExposeSecret, SecretString};
 
 use crate::{db::SareDB, error::SareCLIError};
@@ -136,8 +139,54 @@ pub fn get_recipient_from_cli(
         .join("recipients")
         .join(format!("RECIPIENT_{recipient_id}.pem"));
 
-    let recipient_pem = fs::read_to_string(recipient_file)?;
-    Ok(SharedPublicKey::from_pem(recipient_pem)?)
+    load_public_key_with_validation(&recipient_file, &sare_directory)
+}
+
+pub fn validation_path(directory: &Path, fingerprint: &[u8; 32]) -> PathBuf {
+    directory
+        .join("validations")
+        .join(format!("VALID_{}.asc", hex::encode_upper(fingerprint)))
+}
+
+/// Prefer a separate certificate, while retaining support for legacy PEM bundles.
+pub fn load_public_key_with_validation(
+    path: &Path,
+    directory: &Path,
+) -> Result<SharedPublicKey, SareCLIError> {
+    let mut key = SharedPublicKey::from_pem(fs::read_to_string(path)?)?;
+    let certificate_path =
+        validation_path(directory, &key.fullchain_public_key.calculate_fingerprint());
+    match File::open(certificate_path) {
+        Ok(file) => key.attach_validation_certificate(Certificate::import(file)?)?,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err.into()),
+    }
+    Ok(key)
+}
+
+/// Endorsement trust comes from known local public keys, never from possessing
+/// or unlocking an arbitrary private key chosen in a prompt.
+pub fn validation_is_trusted(
+    certificate: &Certificate,
+    directory: &Path,
+) -> Result<bool, SareCLIError> {
+    let db = SareDB::import_from_json_file()?;
+    for association in db.key_associations.values() {
+        let path = directory
+            .join("public_keys")
+            .join(format!("PUB_{}.pem", association.public_key_id));
+        let key = SharedPublicKey::from_pem(fs::read_to_string(path)?)?;
+        if certificate
+            .verify_with_issuer(
+                &key.fullchain_public_key.signature_public_key,
+                get_now_timestamp(),
+            )
+            .unwrap_or(false)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 pub fn get_master_key_from_cli(masterkey_id: &Option<String>) -> Result<MasterKey, SareCLIError> {
@@ -268,12 +317,24 @@ pub fn prepare_sare_directory() -> Result<PathBuf, SareCLIError> {
         .ok_or_else(|| SareCLIError::Unexpected("Home directory could not be found".into()))?;
     let sare_directory = create_directory(&home_directory.join(DEFAULT_SARE_DIRECTORY))?;
 
-    for sub in ["private_keys", "public_keys", "revocations", "recipients"] {
+    for sub in [
+        "private_keys",
+        "public_keys",
+        "revocations",
+        "recipients",
+        "validations",
+    ] {
         create_directory(&sare_directory.join(sub))?;
     }
 
     let temp_dir = create_directory(&sare_directory.join(".temp"))?;
-    for sub in ["private_keys", "public_keys", "revocations", "recipients"] {
+    for sub in [
+        "private_keys",
+        "public_keys",
+        "revocations",
+        "recipients",
+        "validations",
+    ] {
         create_directory(&temp_dir.join(sub))?;
     }
 

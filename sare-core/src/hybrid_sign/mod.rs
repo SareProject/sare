@@ -1,9 +1,9 @@
 pub mod error;
 mod falcon;
+mod legacy_sign;
 
 use crate::hybrid_sign::error::*;
 use crate::seed::Seed;
-use crystals_dilithium as dilithium;
 use ed25519_compact as ed25519;
 use ml_dsa::{KeyInit, Keypair, MlDsa65};
 use secrecy::{ExposeSecret, SecretBox};
@@ -13,7 +13,6 @@ use serde::{Deserialize, Serialize};
 use sha2::Digest;
 
 const ED25519_MAGIC_BYTES: [u8; 4] = [25, 85, 210, 14]; // 0xED25519 in LittleEndian
-const DILITHIUM3_MAGIC_BYTES: [u8; 4] = [211, 12, 0, 0]; // 0xCD3 in LittleEndian
 const MLDSA65_DOMAIN: &[u8] = b"SARE/ML-DSA-65/FIPS-204/v1";
 const MLDSA65_SIGNING_CONTEXT: &[u8] = b"SARE/ML-DSA-65/v1";
 
@@ -171,18 +170,7 @@ impl PQKeyPair {
     pub fn from_seed(seed: &Seed, pq_algorithm: PQAlgorithm) -> Self {
         match pq_algorithm {
             PQAlgorithm::Falcon512 => falcon::keypair_from_seed(seed),
-            PQAlgorithm::Dilithium3 => {
-                let child_seed = seed.derive_32bytes_child_seed(Some(&DILITHIUM3_MAGIC_BYTES));
-                // The child seed is always exactly 32 bytes, generation can not fail
-                let keypair =
-                    dilithium::dilithium3::Keypair::generate(Some(child_seed.expose_secret()))
-                        .unwrap();
-                PQKeyPair {
-                    public_key: keypair.public.to_bytes().to_vec(),
-                    secret_key: SecretBox::new(keypair.secret.to_bytes().to_vec().into()),
-                    algorithm: pq_algorithm,
-                }
-            }
+            PQAlgorithm::Dilithium3 => legacy_sign::keypair_from_seed(seed),
             PQAlgorithm::MLDSA65 => {
                 let child_seed = seed.derive_32bytes_child_seed(Some(MLDSA65_DOMAIN));
                 let ml_seed = Zeroizing::new(
@@ -245,16 +233,7 @@ impl<'a> PQSignature<'a> {
 
         match signature_algorithm {
             PQAlgorithm::Falcon512 => falcon::sign(self.keypair, message),
-            PQAlgorithm::Dilithium3 => {
-                let secret_key = dilithium::dilithium3::SecretKey::from_bytes(
-                    self.keypair.secret_key.expose_secret(),
-                )
-                .map_err(|_| HybridSignError::InvalidSecretKey(ErrSection::PQ))?;
-
-                let signature = secret_key.sign(message);
-
-                Ok(signature.to_vec())
-            }
+            PQAlgorithm::Dilithium3 => legacy_sign::sign(&self.keypair.secret_key, message),
             PQAlgorithm::MLDSA65 => {
                 let seed = Zeroizing::new(
                     ml_dsa::Seed::try_from(self.keypair.secret_key.expose_secret())
@@ -278,14 +257,7 @@ impl<'a> PQSignature<'a> {
     ) -> Result<bool, HybridSignError> {
         match signature_algorithm {
             PQAlgorithm::Falcon512 => falcon::verify(public_key, message, signature),
-            PQAlgorithm::Dilithium3 => {
-                let public_key = dilithium::dilithium3::PublicKey::from_bytes(public_key)
-                    .map_err(|_| HybridSignError::InvalidPublicKey(ErrSection::PQ))?;
-
-                let does_verify = public_key.verify(message, signature);
-
-                Ok(does_verify)
-            }
+            PQAlgorithm::Dilithium3 => legacy_sign::verify(public_key, message, signature),
             PQAlgorithm::MLDSA65 => {
                 let public_key = ml_dsa::VerifyingKey::<MlDsa65>::new_from_slice(public_key)
                     .map_err(|_| HybridSignError::InvalidPublicKey(ErrSection::PQ))?;
@@ -301,8 +273,10 @@ impl<'a> PQSignature<'a> {
 
 #[cfg(test)]
 mod tests {
+    use super::legacy_sign::DILITHIUM3_MAGIC_BYTES;
     use super::*;
     use base64::prelude::*;
+    use crystals_dilithium as dilithium;
 
     const TEST_SEED: [u8; 128] = [
         198, 44, 204, 124, 44, 49, 54, 122, 236, 122, 174, 6, 50, 107, 65, 214, 47, 51, 12, 251,

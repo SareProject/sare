@@ -216,6 +216,16 @@ println!("Signature valid: {}", is_valid);
 
 ### Master Key Management
 
+Public-key exports use compact v3 binary BSON fields and contain no validation
+certificate. `SharedPublicKey::export` likewise exports only its public key;
+export any `validation_certificate` explicitly using `Certificate::export`.
+Use `SharedPublicKey::attach_validation_certificate` to check the subject and
+signature of a separately imported endorsement. Issuer trust and expiration
+must still be checked with `verify_with_issuer`. Existing fingerprints and
+legacy imports are preserved. New certificates use a compact, deduplicated v3
+envelope; general signatures and encrypted files keep their existing format.
+See the [wire format and migration notes](../docs/compact-format-v3.md).
+
 #### Generate a Master Key
 
 ```rust

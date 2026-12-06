@@ -1,8 +1,12 @@
-use std::{fs, io::Cursor, path::PathBuf};
+use std::{
+    fs,
+    io::{Cursor, Write},
+    path::PathBuf,
+};
 
 use argh::FromArgs;
 use colored::*;
-use sare_lib::keys::SharedPublicKey;
+use sare_lib::{certificate::Certificate, keys::SharedPublicKey};
 
 use crate::{
     SareCLIError,
@@ -24,6 +28,10 @@ enum RecipientSubCommand {
 struct AddRecipient {
     #[argh(positional)]
     key: PathBuf,
+
+    /// separately supplied validation certificate for this exact public key
+    #[argh(option)]
+    validation_cert: Option<PathBuf>,
 }
 
 #[derive(FromArgs, Debug)]
@@ -60,58 +68,74 @@ impl RecipientCommand {
 
     fn add_recipient(&self, add: &AddRecipient) -> Result<(), SareCLIError> {
         let pem_content = fs::read_to_string(&add.key)?;
-        let recipient_key = SharedPublicKey::from_pem(pem_content)?;
-        let recipient_fingerprint_bytes = recipient_key.fullchain_public_key.calculate_fingerprint();
+        let mut recipient_key = SharedPublicKey::from_pem(pem_content)?;
+        if let Some(path) = &add.validation_cert {
+            recipient_key
+                .attach_validation_certificate(Certificate::import(fs::File::open(path)?)?)?;
+        }
+        let recipient_fingerprint_bytes =
+            recipient_key.fullchain_public_key.calculate_fingerprint();
         let sare_directory = common::prepare_sare_directory()?;
-        let temp_dir = sare_directory.join(".temp");
 
         let fullchain_fingerprint = hex::encode_upper(recipient_fingerprint_bytes);
 
         let mut recipient_buffer = Cursor::new(Vec::new());
         recipient_key.export(recipient_buffer.get_mut())?;
 
-        // Export to temp dirs
-        let recipient_path_temp = temp_dir
-            .join("recipients")
-            .join(format!("RECIPIENT_{}.pem", &fullchain_fingerprint));
-        fs::write(&recipient_path_temp, recipient_buffer.into_inner())?;
+        let is_key_verified =
+            if let Some(verification_certificate) = recipient_key.validation_certificate.as_ref() {
+                let subject_matches = verification_certificate
+                    .get_subject_fingerprint()
+                    .is_some_and(|fingerprint| fingerprint == &recipient_fingerprint_bytes);
 
-        let is_key_verified = if let Some(verification_certificate) =
-            recipient_key.validation_certificate.as_ref()
-        {
-            let subject_matches = verification_certificate
-                .get_subject_fingerprint()
-                .is_some_and(|fingerprint| fingerprint == &recipient_fingerprint_bytes);
-
-            // The certificate only counts as verification when it was issued
-            // for exactly this key and checks out against a trusted issuer
-            // master key of the local wallet
-            if subject_matches {
-                match common::get_master_key_from_cli(&None) {
-                    Ok(issuer_masterkey) => verification_certificate
-                        .verify_with_issuer(
-                            &issuer_masterkey.get_signing_public_key(),
-                            common::get_now_timestamp(),
-                        )
-                        .unwrap_or(false),
-                    Err(_) => false,
+                // The certificate only counts as verification when it was issued
+                // for exactly this key and checks out against a trusted issuer
+                // master key of the local wallet
+                if subject_matches {
+                    common::validation_is_trusted(verification_certificate, &sare_directory)?
+                } else {
+                    false
                 }
             } else {
                 false
-            }
-        } else {
-            false
-        };
-
-        let recipient_final = sare_directory
-            .join("recipients")
-            .join(format!("RECIPIENT_{}.pem", &fullchain_fingerprint));
-        fs::rename(recipient_path_temp, recipient_final)?;
+            };
 
         let comment = common::get_confirmed_input(&format!(
             "{} Add any comment or additional information for this recipient: ",
             "📝".blue()
         ))?;
+
+        let recipient_final = sare_directory
+            .join("recipients")
+            .join(format!("RECIPIENT_{fullchain_fingerprint}.pem"));
+        let mut output = common::AtomicOutput::new(&recipient_final)?;
+        output.file().write_all(&recipient_buffer.into_inner())?;
+        if let Some(certificate) = &recipient_key.validation_certificate {
+            // Legacy bundles stay readable, but new storage never appends the
+            // certificate back to the public-key file. Only persist a valid,
+            // matching certificate; an unbound v1 bundle is not an endorsement.
+            if certificate.get_subject_fingerprint() == Some(&recipient_fingerprint_bytes)
+                && certificate.verify().unwrap_or(false)
+            {
+                let path = common::validation_path(&sare_directory, &recipient_fingerprint_bytes);
+                let mut encoded = Vec::new();
+                certificate.export(&mut encoded)?;
+                match fs::read(&path) {
+                    Ok(existing) if existing == encoded => {}
+                    Ok(_) => {
+                        return Err(SareCLIError::Unexpected(
+                            "A different validation certificate already exists for this subject"
+                                .into(),
+                        ));
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                        common::write_private_file(&path, &encoded)?
+                    }
+                    Err(err) => return Err(err.into()),
+                }
+            }
+        }
+        output.commit()?;
 
         let recipient = SareDBRecipient::new(&fullchain_fingerprint, Some(comment));
 

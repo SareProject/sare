@@ -381,10 +381,28 @@ impl SharedPublicKey {
 
         output.write_all(fullchain_public_key.encode_pem().as_bytes())?;
 
-        if let Some(validation_certificate) = &self.validation_certificate {
-            validation_certificate.export(output)?;
-        }
-
         Ok(fullchain_public_key.calculate_fingerprint())
+    }
+
+    /// Attach a separately supplied endorsement only if it authenticates this
+    /// exact subject. This validates possession, not trust in the issuer.
+    pub fn attach_validation_certificate(
+        &mut self,
+        certificate: Certificate,
+    ) -> Result<(), SareError> {
+        if certificate.get_subject_fingerprint()
+            != Some(&self.fullchain_public_key.calculate_fingerprint())
+        {
+            return Err(SareError::Unexpected(
+                "Validation certificate belongs to a different subject".into(),
+            ));
+        }
+        if !certificate.verify()? {
+            return Err(SareError::Unexpected(
+                "Invalid validation certificate signature".into(),
+            ));
+        }
+        self.validation_certificate = Some(certificate);
+        Ok(())
     }
 }
