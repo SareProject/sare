@@ -1,131 +1,49 @@
 # SARE (Safe At Rest Encryption)
 
-**THIS SOFTWARE IS IN BETA, QUICKLY EVOLVING, AND HAS NOT BEEN AUDITED FOR SECURITY.**
-**USE AT YOUR OWN RISK. DO NOT USE FOR HIGHLY SENSITIVE DATA UNTIL IT UNDERGOES A FORMAL SECURITY REVIEW.**
+Someone who gets a copy of your encrypted files doesn't have to be able to read them today. They can keep the copy and try again in ten years. Think about what you've shared in the last ten years and what you'd still want kept private.
 
-SARE(**S**afe **At** **R**est **E**ncryption) is a hybrid post-quantum encryption system designed to protect files against both classical and future quantum attacks. Its modular architecture allows easy integration of new encryption, signing, and KDF algorithms, ensuring the system can evolve alongside emerging cryptographic standards.
+That's why I started SARE. It's a Rust library and a command-line tool for encrypting and signing files. You can encrypt a file with a passphrase or for someone whose public key you have. SARE uses classical and post-quantum algorithms together, and it can change those algorithms as standards change.
 
-The repository contains three Rust components:
+**SARE is in beta and has not had an independent security audit. Don't use it for highly sensitive data until it has been reviewed.** SARE uses existing libraries for its cryptographic primitives. Some of the algorithms are standardized, but that doesn't mean the libraries or the way SARE puts them together have been audited. SARE is not FIPS-certified.
 
-- [**sare-core**](https://github.com/SareProject/sare/blob/main/sare-core) – Core cryptographic library.
-    
-- [**sare-lib**](https://github.com/SareProject/sare/blob/main/sare-lib) – High-level file encryption library.
-    
-- [**sare-cli**](https://github.com/SareProject/sare/blob/main/sare-cli) – Command-line interface.
-    
+## Get started
 
-**NOTE:** SARE uses existing cryptographic libraries for its core operations rather than implementing the primitives itself. Standardized algorithms do not imply audited implementations; review status varies by dependency, and SARE's composition has not been audited.
+From a checkout of this repository:
 
-## Documentations
+```sh
+cargo build --locked --release -p sare-cli
+./target/release/sare-cli --help
+```
 
-Documentation for SARE, including use of CLI, libraries, formatting standards, and implementations exists at:
+- [`sare-cli`](sare-cli/README.md): Encrypt, decrypt, sign, and verify files. Manage master keys, recipients, and revocations.
+- [`sare-lib`](sare-lib/README.md): Use SARE from a Rust program.
+- [`sare-core`](sare-core/README.md): The low-level cryptographic library used by `sare-lib`.
 
-[https://sareproject.github.io/docs](https://sareproject.github.io/docs)
+The [SARE documentation](https://sareproject.github.io/docs) covers installation, usage, and file formats.
 
-## Features
+## Algorithms and older keys
 
-- **Post-Quantum Hybrid Security**: Combines classical and post-quantum algorithms to protect against both present and future threats.
+New master keys use X25519 + ML-KEM-768 (FIPS 203) for encryption and Ed25519 + ML-DSA-65 (FIPS 204) for signing.
 
-  New keys default to **X25519 + ML-KEM-768 (FIPS 203)**. Legacy X25519 + Kyber768
-  keys remain supported, including encryption to existing recipients and decryption.
-  Select `--hybrid-kem-algorithm X25519_KYBER768` only when legacy compatibility is
-  needed. Existing keys are not automatically converted: ML-KEM uses a separate
-  seed-derivation domain and algorithm identifier, producing a new public identity.
-  Older versions without ML-KEM support cannot read the new keys or their files.
+- **Kyber768 and Dilithium3:** Existing keys still work. When generating keys for older setups, use `--hybrid-kem-algorithm X25519_KYBER768` or `--hybrid-sign-algorithm ED25519_DILITHIUM3`.
+  Switching from Kyber to ML-KEM changes the public key even if you use the same seed. Older clients need an upgrade to read ML-KEM keys and files or verify ML-DSA signatures.
+  SARE still rejects legacy signatures that don't bind the signer's full public key bundle.
+- **Falcon-512:** Use `--hybrid-sign-algorithm ED25519_FALCON512` if you need smaller signatures. The Falcon part is 666 bytes in its padded encoding.
+  This uses original Falcon-512, which targets category 1. The default ML-DSA-65 targets category 3. See the [Falcon notes](sare-lib/README.md#optional-falcon-512) for the differences from FN-DSA.
+- **Public keys and certificates:** New exports use the compact v3 format. SARE can still read older exports, and existing fingerprints stay the same.
+  Older clients cannot read v3 public keys. Validation certificates are separate; pass `--validation-issuer <master-key-id>` to `masterkey generate` if you want another key to endorse the new one.
+  See the [v3 format and migration notes](docs/compact-format-v3.md).
 
-- **Modular and Extensible**: Easily add or swap encryption, signing, and KDF algorithms without rewriting core logic.
+## Contribute
 
-- **Symmetric and Asymmetric Encryption**: Secure files with either passphrases or public/private key pairs.
+If you find a bug, have a feature in mind, or want to help with the code or docs, see [CONTRIBUTING.md](CONTRIBUTING.md). For a security issue, please report it privately using the [security policy](SECURITY.md).
 
-- **Master Key Management**: Generate, export, and manage master keys with **validation certificates** to prove ownership and authenticity.
+[Releases](https://github.com/SareProject/sare/releases) · [Changelog](CHANGELOG.md)
 
-- **Recipient Management**: Add, remove, and list recipients for secure asymmetric file sharing.
+## Support
 
-- **Digital Signatures**: Sign and verify files to guarantee authenticity and integrity.
+Privacy is a human right. You shouldn't have to explain why you don't want someone reading your files. I work on SARE because I want people to have tools they can use and inspect for themselves. If you'd like to support that work, see the [donation page](https://sareproject.github.io/docs/support).
 
-  New keys default to **Ed25519 + ML-DSA-65 (FIPS 204)**. Legacy Ed25519 +
-  Dilithium3 remains selectable with `--hybrid-sign-algorithm ED25519_DILITHIUM3`;
-  existing keys keep their identities and signing/verification support. Previously
-  rejected unbound legacy signatures are still rejected. Older clients cannot
-  verify ML-DSA signatures. The RustCrypto `ml-dsa` implementation has not been
-  independently audited; SARE is not FIPS-certified. See the
-  [signing notes](sare-lib/README.md#signing-and-verifying) for prehash and API details.
-
-  **Optional smaller signatures:** select `--hybrid-sign-algorithm ED25519_FALCON512`
-  for Ed25519 + original Falcon-512 with 666-byte padded PQ signatures. This is
-  category 1 rather than ML-DSA-65's category 3, and is not final FN-DSA/FIPS 206.
-  It uses exact-pinned pure-Rust `fn-dsa` 0.3.0; no independent audit of that Rust
-  implementation has been verified. See the [Falcon notes](sare-lib/README.md#optional-falcon-512).
-
-- **Revocation Certificates**: Create and manage revocations for compromised or obsolete keys.
-
-- **High-Level API via `sare-lib`**: Simplifies building secure applications on top of SARE.
-
-- **CLI Tool (`sare-cli`)**: Command-line interface for encryption, decryption, key management, and signing.
-
-- **Security-Focused**: Uses established cryptographic libraries, with explicit implementation and audit limitations documented above.
-
-## Installation and usage
-
-Public-key exports now use compact v3 BSON binary encoding, with validation
-certificates stored separately. A Falcon-512 + ML-KEM-768 public PEM is about
-3.3 KiB. Ordinary key generation no longer asks for an older endorsement key;
-use `--validation-issuer <master-key-id>` explicitly when wanted. Existing
-fingerprints and legacy readers are preserved. See the
-[v3 format and migration notes](docs/compact-format-v3.md).
-
-SARE can be used as a CLI tool or integrated into your Rust projects via the libraries.
-
-* For **quick examples and installation instructions**, see the individual component READMEs:
-
-* [`sare-lib`](https://github.com/SareProject/sare/tree/main/sare-lib) – library usage examples and high-level API.
-
-* [`sare-cli`](https://github.com/SareProject/sare/tree/main/sare-cli) – CLI usage examples.
-
-
-For detailed guidance and full documentation, including API reference and advanced usage, please check out [Getting Started with SARE](https://sareproject.github.io/docs/getting-started/installation.html)
-
-> Note: `sare-core` currently does not include usage examples as it is a low-level library intended to be used through `sare-lib`. Developers working directly with `sare-core` should be extremely cautious.
-
-----
-## Contributions
-
-All contributions to SARE, either in documents, code, security improvements, audits, or practically anything, are super welcome and really appreciated.
-
-To start contributing, please have a quick look at our contribution guide at [CONTRIBUTING.md](CONTRIBUTING.md)
-
-## Security Bug Reporting
-
-To report security vulnerabilities, please refer to our [Security Policy](https://github.com/SareProject/sare/security/policy) or email them directly to [zolagonano@protonmail.com](mailto:zolagonano@protonmail.com).
-
-You can also encrypt your report using the following PGP key:  
-`F22EB734505C76E59AFC95C4B4A4AEFDAFF48132`
-
-Or simply use SARE's security advisory reporting tool provided by Github: [https://github.com/SareProject/sare/security/advisories](https://github.com/SareProject/sare/security/advisories)
-
-For non-security bugs or feature requests, please use the repository's issue tracker or submit a pull request.
-
----
-## Release Notes
-
-SARE is actively developed, and new releases are regularly published. Each release includes updates, bug fixes, and security improvements.
-
-You can view all releases on GitHub: [SARE Releases](https://github.com/SareProject/sare/releases)
-
-All notable changes are documented in the [CHANGELOG.md](CHANGELOG.md) file, which follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) conventions.
-
----
-## Support / Donations
-
-Security and privacy aren’t just nice-to-haves—they’re the foundation for a lot of other rights. Protect them, and you’re protecting the **right to life**, stopping arbitrary detention, and defending the **right to liberty and security**. That, in turn, makes room for **freedom of thought, conscience, and religion**—even the freedom to change your beliefs—and **freedom of assembly and association**, the right to gather and organize. All of it feeds into having a **fair trial** and real access to justice.
-
-SARE is my attempt to protect privacy and security online, with the hope that it helps protect these other civil and political rights too—especially in a world where privacy is basically invisible to governments and corporations.
-
-If you want to help SARE grow, the best way is financially—check out our donation page: [https://sareproject.github.io/docs/support](https://sareproject.github.io/docs/support)
-
----
 ## License
 
-All executable code and libraries of SARE are released under a combination of the [MIT License](LICENSE-MIT) and the [Apache License](LICENSE-APACHE).
-
-The books, documents, wikis, and user guides of SARE are released under the Creative Commons Attribution 4.0 International (CC BY 4.0).
+Code is dual-licensed under [MIT](LICENSE-MIT) and [Apache 2.0](LICENSE-APACHE). Documentation is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
