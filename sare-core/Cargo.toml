@@ -19,29 +19,29 @@ categories = ["cryptography", "command-line-utilities", "development-tools"]
 aead = "0.6.1"
 aes-kw = "0.3.1"
 bson = { version = "3.1.0", features = ["serde"] }
-byteorder = "1.5.0"
+byteorder = "1.5.1"
 chacha20poly1305 = "0.11.0"
 crystals-dilithium = "2.0.0"
-ed25519-compact = "2.6.0"
+ed25519-compact = "2.6.1"
 # 0.4 removed original Falcon and changed the prospective FN-DSA format.
 fn-dsa = "=0.3.0"
 hkdf = "0.13.0"
-ml-kem = { version = "0.3.4", features = ["zeroize"] }
+ml-kem = { version = "0.3.7", features = ["zeroize"] }
 ml-dsa = { version = "0.1.2", default-features = false, features = ["alloc", "rand_core", "zeroize"] }
 pem = "4.0.0"
 safe_pqc_kyber = { version = "0.6.3", features = ["std", "rand", "kyber768"] }
-rand = "0.10.3"
+rand = "0.10.5"
 # Legacy Kyber and fn-dsa 0.3 expect the rand_core 0.6 traits.
 rand_core = "0.6.4"
 scrypt = "0.12.0"
 secrecy = { version = "0.10.3" }
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 serde_bytes = "0.11.19"
-sha2 = "0.11.1"
+sha2 = "0.11.3"
 sha3 = "0.12.0"
 shake = { version = "0.1.0", features = ["zeroize"] }
 tiny-bip39 = { version = "2.0.0", default-features = false }
-zeroize = "1.8"
+zeroize = "1.9.2"
 
 [dev-dependencies]
 base64 = "0.23.1"
