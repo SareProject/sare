@@ -25,6 +25,7 @@ crystals-dilithium = "2.0.0"
 ed25519-compact = "2.6.0"
 # 0.4 removed original Falcon and changed the prospective FN-DSA format.
 fn-dsa = "=0.3.0"
+fn-dsa-draft = { package = "fn-dsa", version = "=0.4.0" }
 hkdf = "0.13.0"
 ml-kem = { version = "0.3.4", features = ["zeroize"] }
 ml-dsa = { version = "0.1.2", default-features = false, features = ["alloc", "rand_core", "zeroize"] }

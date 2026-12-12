@@ -135,11 +135,12 @@ fn mlkem_and_legacy_kyber_keys_survive_export_and_mixed_recipient_roundtrips() {
 }
 
 #[test]
-fn signature_selection_defaults_to_mldsa_and_retains_legacy_dilithium() {
+fn signature_selection_defaults_to_fndsa_and_retains_previous_algorithms() {
     use sare_lib::keys::PQAlgorithm;
 
     for (name, expected) in [
-        (None, PQAlgorithm::MLDSA65),
+        (None, PQAlgorithm::FNDSA512),
+        (Some("ed25519_fndsa512"), PQAlgorithm::FNDSA512),
         (Some("ed25519_mldsa65"), PQAlgorithm::MLDSA65),
         (Some("ED25519_DILITHIUM3"), PQAlgorithm::Dilithium3),
         (Some("ed25519_falcon512"), PQAlgorithm::Falcon512),
@@ -158,6 +159,7 @@ fn new_and_legacy_signing_keys_preserve_identity_and_verify_signatures() {
 
     for (name, expected) in [
         ("ED25519_MLDSA65", PQAlgorithm::MLDSA65),
+        ("ED25519_FNDSA512", PQAlgorithm::FNDSA512),
         ("ED25519_DILITHIUM3", PQAlgorithm::Dilithium3),
         ("ED25519_FALCON512", PQAlgorithm::Falcon512),
     ] {
@@ -227,7 +229,12 @@ fn all_signers_support_certificates_and_encrypted_files() {
     use sare_lib::format::certificate::RevocationReason;
 
     let mut keys = Vec::new();
-    for signing in ["ED25519_MLDSA65", "ED25519_DILITHIUM3", "ED25519_FALCON512"] {
+    for signing in [
+        "ED25519_FNDSA512",
+        "ED25519_MLDSA65",
+        "ED25519_DILITHIUM3",
+        "ED25519_FALCON512",
+    ] {
         for kem in ["X25519_MLKEM768", "X25519_KYBER768"] {
             keys.push(MasterKey::generate(
                 HybridKEMAlgorithm::from_string(kem.into()),

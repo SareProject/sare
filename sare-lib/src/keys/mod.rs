@@ -26,7 +26,7 @@ impl Default for HybridSignAlgorithm {
     fn default() -> Self {
         HybridSignAlgorithm {
             ec_algorithm: ECAlgorithm::Ed25519,
-            pq_algorithm: PQAlgorithm::MLDSA65,
+            pq_algorithm: PQAlgorithm::FNDSA512,
         }
     }
 }
@@ -34,7 +34,11 @@ impl Default for HybridSignAlgorithm {
 impl HybridSignAlgorithm {
     pub fn from_string(algo: String) -> Self {
         match algo.to_ascii_uppercase().as_str() {
-            "ED25519_MLDSA65" => HybridSignAlgorithm::default(),
+            "ED25519_FNDSA512" => HybridSignAlgorithm::default(),
+            "ED25519_MLDSA65" => HybridSignAlgorithm {
+                ec_algorithm: ECAlgorithm::Ed25519,
+                pq_algorithm: PQAlgorithm::MLDSA65,
+            },
             "ED25519_FALCON512" => HybridSignAlgorithm {
                 ec_algorithm: ECAlgorithm::Ed25519,
                 pq_algorithm: PQAlgorithm::Falcon512,

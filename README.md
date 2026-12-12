@@ -43,7 +43,11 @@ Documentation for SARE, including use of CLI, libraries, formatting standards, a
 
 - **Digital Signatures**: Sign and verify files to guarantee authenticity and integrity.
 
-  New keys default to **Ed25519 + ML-DSA-65 (FIPS 204)**. Legacy Ed25519 +
+  New keys default to **Ed25519 + FN-DSA-512** (`ED25519_FNDSA512`).
+  The draft `fn-dsa` 0.4.0 format may differ from final FIPS 206 and requires
+  updated clients. Its category-1 PQ public key and signature are 897 and 666
+  bytes, respectively. For category 3, select `--hybrid-sign-algorithm ED25519_MLDSA65`
+  (FIPS 204). Legacy Ed25519 +
   Dilithium3 remains selectable with `--hybrid-sign-algorithm ED25519_DILITHIUM3`;
   existing keys keep their identities and signing/verification support. Previously
   rejected unbound legacy signatures are still rejected. Older clients cannot
@@ -51,7 +55,7 @@ Documentation for SARE, including use of CLI, libraries, formatting standards, a
   independently audited; SARE is not FIPS-certified. See the
   [signing notes](sare-lib/README.md#signing-and-verifying) for prehash and API details.
 
-  **Optional smaller signatures:** select `--hybrid-sign-algorithm ED25519_FALCON512`
+  **Original Falcon compatibility:** select `--hybrid-sign-algorithm ED25519_FALCON512`
   for Ed25519 + original Falcon-512 with 666-byte padded PQ signatures. This is
   category 1 rather than ML-DSA-65's category 3, and is not final FN-DSA/FIPS 206.
   It uses exact-pinned pure-Rust `fn-dsa` 0.3.0; no independent audit of that Rust
