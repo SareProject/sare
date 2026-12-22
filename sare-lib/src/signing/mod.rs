@@ -1,12 +1,13 @@
 use sare_core::{
     format::{
+        compact::FORMAT_VERSION,
         keys::SignaturePublicKeyFormat,
         signature::{SignatureFormat, SignatureHeaderFormat, SignatureMetadataFormat},
     },
     hybrid_sign::{ECSignature, PQSignature},
 };
 
-use crate::{SARE_VERSION, SareError, keys::MasterKey};
+use crate::{SareError, keys::MasterKey};
 
 pub struct Signing(MasterKey);
 
@@ -50,7 +51,7 @@ impl Signing {
         };
 
         Ok(SignatureHeaderFormat {
-            version: SARE_VERSION,
+            version: FORMAT_VERSION,
             signature,
         })
     }
@@ -67,10 +68,10 @@ impl Signing {
 
     /// Verify a signature with a provided message
     fn verify(signature_header: &SignatureHeaderFormat, message: &[u8]) -> Result<bool, SareError> {
-        if signature_header.version > SARE_VERSION {
+        if !(1..=FORMAT_VERSION).contains(&signature_header.version) {
             return Err(SareError::Unexpected(format!(
-                "sare version {} or higher is required, your version is {}",
-                signature_header.version, SARE_VERSION
+                "Unsupported signature version {}",
+                signature_header.version
             )));
         }
 
@@ -89,14 +90,7 @@ impl Signing {
         let fullchain = signature.fullchain_public_key.as_ref().ok_or_else(|| {
             SareError::Unexpected("Signature is missing the full-chain public key".into())
         })?;
-        let signing_public_key = &fullchain.signature_public_key;
-
-        if fullchain.calculate_fingerprint() != signature.fullchain_fingerprint
-            || signing_public_key.ec_public_key != signature.ec_public_key
-            || signing_public_key.pq_public_key != signature.pq_public_key
-            || signing_public_key.ec_algorithm != signature_metadata.ec_algorithm
-            || signing_public_key.pq_algorithm != signature_metadata.pq_algorithm
-        {
+        if !signature.matches_signer(fullchain, signature_metadata) {
             return Ok(false);
         }
 

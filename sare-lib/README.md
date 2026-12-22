@@ -230,7 +230,9 @@ Use `SharedPublicKey::attach_validation_certificate` to check the subject and
 signature of a separately imported endorsement. Issuer trust and expiration
 must still be checked with `verify_with_issuer`. Existing fingerprints and
 legacy imports are preserved. New certificates use a compact, deduplicated v3
-envelope; general signatures and encrypted files keep their existing format.
+envelope. Attached and detached signatures use compact v3 `SARESIGN` files.
+Use `try_encode_with_magic_byte()` to write them and `decode_with_magic_byte()`
+to read both compact and legacy files. Encrypted files remain v2.
 See the [wire format and migration notes](../docs/compact-format-v3.md).
 
 #### Generate a Master Key

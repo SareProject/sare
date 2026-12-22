@@ -714,7 +714,7 @@ fn known_issuer_verification_checks_version_and_identity() {
     let public_key = issuer.get_signing_public_key();
     let mut signature = Signing::new(issuer).sign_detached(b"message").unwrap();
     assert!(Signing::verify_with_public_keys(&signature, b"message", &public_key).unwrap());
-    signature.version = sare_lib::SARE_VERSION + 1;
+    signature.version += 1;
     assert!(Signing::verify_with_public_keys(&signature, b"message", &public_key).is_err());
 }
 

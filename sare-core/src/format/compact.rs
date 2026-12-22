@@ -1,6 +1,5 @@
-//! Versioned wire types for compact public keys and certificates only.
-//! The legacy in-memory key types retain their Serde representation so general
-//! signatures and encrypted-file headers do not change during this migration.
+//! Compact public keys, signatures and certificates. Encrypted-file headers
+//! still use the legacy in-memory types' Serde representation.
 
 use serde::{Deserialize, Serialize};
 
@@ -144,12 +143,14 @@ impl FullChainV3 {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct CertificateSignaturesV3 {
+pub struct HybridSignaturesV3 {
     #[serde(with = "serde_bytes")]
     pub classical: Vec<u8>,
     #[serde(with = "serde_bytes")]
     pub pq: Vec<u8>,
 }
+
+pub type CertificateSignaturesV3 = HybridSignaturesV3;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

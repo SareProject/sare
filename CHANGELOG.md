@@ -18,13 +18,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add Ed25519 + ML-DSA-65 using RustCrypto `ml-dsa` 0.1.2 with zeroization enabled, a distinct 32-byte seed-derivation domain, and hedged signing with context `SARE/ML-DSA-65/v1`. Preserve SARE's external SHA3-256 prehash; this is not HashML-DSA. The upstream implementation has not been independently audited.
 
 ### Changed
-- Public-key exports no longer bundle validation certificates. Export them explicitly with `Certificate::export`; existing key fingerprints and master-key storage remain unchanged. General signatures and encrypted-file formats remain v2. See `docs/compact-format-v3.md` for wire details and compatibility.
+- Write attached and detached signatures as compact v3 `SARESIGN` files. Legacy signatures remain readable. Encrypted files remain v2.
+- Public-key exports no longer bundle validation certificates. Export them explicitly with `Certificate::export`; existing key fingerprints and master-key storage remain unchanged. See `docs/compact-format-v3.md` for wire details and compatibility.
 - Default newly generated keys to `X25519_MLKEM768`. Keep `X25519_KYBER768` selectable for legacy use and preserve existing Kyber key derivation, fingerprints and decryption. Existing keys are not converted; older clients need an upgrade to read ML-KEM keys and files.
 - Keep `ED25519_MLDSA65` selectable. Retain `ED25519_DILITHIUM3` for legacy keys, signing and verification without changing their derivation or identities. Existing restrictions on unbound legacy signatures remain in place.
 - **Breaking API change:** PQ signing methods, attached/detached signing, and certificate creation/revocation now return `Result` so signing failures propagate through encryption and CLI operations rather than panicking.
 
 ### Security
-- Bind signature fingerprints to the full-chain public key and the keys that verify both signatures. Reject legacy signatures without this binding and unsigned asymmetric files; new files, signatures, and certificates use format version 2.
+- Bind signature fingerprints to the full-chain public key and the keys that verify both signatures. Reject legacy signatures without this binding and unsigned asymmetric files.
 - Consume core encryptors on use to prevent accidental AEAD nonce reuse, validate encryption nonce lengths, and check parallel frame-counter increments.
 - Stage decrypted plaintext in a private temporary file until the complete stream and sender signature are authenticated.
 - Reject malformed signature and public-key inputs without panicking, check inner header lengths without overflow, and enforce the header size and exact framing in direct decoding too.

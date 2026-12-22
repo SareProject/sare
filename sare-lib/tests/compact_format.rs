@@ -262,10 +262,10 @@ fn legacy_v2_certificates_and_bundles_still_verify_without_rewriting_them() {
             fullchain_public_key_fingerprint: subject.get_fullchain_public_fingerprint(),
         }),
     };
-    let signature = Signing::new(signer.clone())
+    let mut signature = Signing::new(signer.clone())
         .sign_attached(&data.encode_bson())
         .unwrap();
-    assert_eq!(signature.version, 2);
+    signature.version = 2;
     let legacy_pem = sare_core::pem::encode(&sare_core::pem::Pem::new(
         VALIDATION_PEM_TAG,
         signature.encode_with_magic_byte(),
@@ -313,11 +313,61 @@ fn malformed_certificates_fail_without_panicking_and_protocols_do_not_mix() {
     ));
     assert!(Certificate::import(Cursor::new(mistagged)).is_err());
     let general = Signing::new(signer).sign_detached(b"message").unwrap();
-    assert_eq!(general.version, sare_lib::SARE_VERSION);
-    let wire = document(&general.signature.encode_bson());
-    assert!(
-        wire.get_array("pq_signature").is_ok(),
-        "general signatures retain their v2 representation"
-    );
     assert!(Certificate::decode_bson(&general.encode_with_magic_byte()).is_err());
+}
+
+#[test]
+fn compact_signatures_preserve_identity_and_read_legacy_files() {
+    let master = key();
+    let public = master.get_signing_public_key();
+    let signer = Signing::new(master);
+    let message = b"message";
+    let mut detached = signer.sign_detached(message).unwrap();
+    let compact = detached.try_encode_with_magic_byte().unwrap();
+    assert_eq!(&compact[..12], b"SARESIGN\x03\0\0\0");
+    let wire = document(&compact[12..]);
+    assert_eq!(wire.len(), 2);
+    assert!(wire.get_document("signer_public_key").is_ok());
+    let signatures = wire.get_document("signatures").unwrap();
+    assert_eq!(signatures.get_binary_generic("pq").unwrap().len(), 666);
+    assert_eq!(
+        signatures.get_binary_generic("classical").unwrap().len(),
+        64
+    );
+
+    detached.version = 2;
+    let legacy = detached.encode_with_magic_byte();
+    assert!(compact.len() * 10 < legacy.len());
+    for bytes in [&compact, &legacy] {
+        let decoded = SignatureHeaderFormat::decode_with_magic_byte(bytes).unwrap();
+        assert!(Signing::verify_with_public_keys(&decoded, message, &public).unwrap());
+        assert!(!Signing::verify_detached(&decoded, b"changed").unwrap());
+    }
+
+    for message in [b"".as_slice(), b"\0\xffbinary"] {
+        let attached = signer
+            .sign_attached(message)
+            .unwrap()
+            .encode_with_magic_byte();
+        assert_eq!(
+            document(&attached[12..])
+                .get_binary_generic("message")
+                .unwrap(),
+            message
+        );
+        let decoded = SignatureHeaderFormat::decode_with_magic_byte(&attached).unwrap();
+        assert!(Signing::verify_attached(&decoded).unwrap());
+    }
+}
+
+#[test]
+fn compact_signatures_reject_invalid_versions_and_conflicting_identity() {
+    let mut signed = Signing::new(key()).sign_detached(b"test").unwrap();
+    let mut bytes = signed.encode_with_magic_byte();
+    for version in [0u32, 2, 4] {
+        bytes[8..12].copy_from_slice(&version.to_le_bytes());
+        assert!(SignatureHeaderFormat::decode_with_magic_byte(&bytes).is_err());
+    }
+    signed.signature.fullchain_fingerprint[0] ^= 1;
+    assert!(signed.try_encode_with_magic_byte().is_err());
 }
