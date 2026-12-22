@@ -46,7 +46,8 @@ struct GenerateMasterkey {
     #[argh(option)]
     hybrid_kem_algorithm: Option<String>,
 
-    /// signing: ED25519_FNDSA512 (draft, default), ED25519_MLDSA65, ED25519_FALCON512, or legacy ED25519_DILITHIUM3
+    /// signing algorithm: ED25519_FNDSA512 (draft, default), ED25519_MLDSA65,
+    /// ED25519_FALCON512, ED25519_SHRINCS (experimental), or ED25519_DILITHIUM3 (legacy)
     #[argh(option)]
     hybrid_sign_algorithm: Option<String>,
 }

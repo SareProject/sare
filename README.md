@@ -28,6 +28,8 @@ New master keys use X25519 + ML-KEM-768 (FIPS 203) for encryption and Ed25519 + 
 - **Kyber768 and Dilithium3:** Existing keys still work. When generating keys for older setups, use `--hybrid-kem-algorithm X25519_KYBER768` or `--hybrid-sign-algorithm ED25519_DILITHIUM3`.
   Switching from Kyber to ML-KEM changes the public key even if you use the same seed. Older clients need an upgrade to read ML-KEM keys and files or verify ML-DSA signatures.
   SARE still rejects legacy signatures that don't bind the signer's full public key bundle.
+- **[SHRINCS](https://github.com/SHRINCS/shrincs-bip/blob/main/SHRINCS.md) (experimental):** Use `--hybrid-sign-algorithm ED25519_SHRINCS` for Ed25519 + stateless SHRINCS.
+  The raw hybrid signing public key is 80 bytes and each raw signature is 5,841 bytes.
 - **Falcon-512:** Use `--hybrid-sign-algorithm ED25519_FALCON512` if you need smaller signatures. The Falcon part is 666 bytes in its padded encoding.
   This uses original Falcon-512, which targets category 1. The default ML-DSA-65 targets category 3. See the [Falcon notes](sare-lib/README.md#optional-falcon-512) for the differences from FN-DSA.
 - **Public keys and certificates:** New exports use the compact v3 format. SARE can still read older exports, and existing fingerprints stay the same.

@@ -1434,6 +1434,7 @@ dependencies = [
  "sha2 0.11.3",
  "sha3 0.12.0",
  "shake",
+ "shrincs",
  "tiny-bip39",
  "zeroize",
 ]
@@ -1580,6 +1581,15 @@ name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
+
+[[package]]
+name = "shrincs"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a2131e265ea0e601d4e7ecc6815e654cafdef6e203696d5cf65c19baa0a4e11b"
+dependencies = [
+ "sha2 0.10.9",
+]
 
 [[package]]
 name = "signature"

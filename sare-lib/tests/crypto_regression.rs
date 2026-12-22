@@ -160,6 +160,7 @@ fn new_and_legacy_signing_keys_preserve_identity_and_verify_signatures() {
     for (name, expected) in [
         ("ED25519_MLDSA65", PQAlgorithm::MLDSA65),
         ("ED25519_FNDSA512", PQAlgorithm::FNDSA512),
+        ("ED25519_SHRINCS", PQAlgorithm::SHRINCS),
         ("ED25519_DILITHIUM3", PQAlgorithm::Dilithium3),
         ("ED25519_FALCON512", PQAlgorithm::Falcon512),
     ] {
