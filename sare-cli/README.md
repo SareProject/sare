@@ -107,7 +107,9 @@ Use `sare-cli <command> -h` to see available subcommands and options.
 sare-cli masterkey generate --hybrid-kem-algorithm X25519_MLKEM768 --hybrid-sign-algorithm ED25519_MLDSA65
 ```
 
-If you don't provide the HybridKEM and HybridSign algorithms, the defaults will be used.
+Omitting both options selects `X25519_MLKEM768` for encryption and
+`ED25519_FNDSA512` for signing (category 1, draft format). The example above
+selects category-3 ML-DSA-65 instead.
 
 For opt-in Ed25519 + original Falcon-512 signing (category 1, not FN-DSA), use:
 
@@ -115,8 +117,7 @@ For opt-in Ed25519 + original Falcon-512 signing (category 1, not FN-DSA), use:
 sare-cli masterkey generate --hybrid-sign-algorithm ED25519_FALCON512
 ```
 
-ML-DSA-65 remains the category-3 default. See the [Falcon security and compatibility notes](../sare-lib/README.md#optional-falcon-512)
-before choosing Falcon's smaller, 666-byte padded PQ signatures.
+See the [Falcon security and compatibility notes](../sare-lib/README.md#optional-falcon-512).
 
 Generation creates a master key, a compact v3 public-key PEM, and a self-signed
 revocation certificate. It does not select an older key or generate a validation

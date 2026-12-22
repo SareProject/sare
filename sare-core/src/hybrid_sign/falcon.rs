@@ -26,10 +26,10 @@ const SIGNATURE_SIZE: usize = fn_dsa::signature_size(FN_DSA_LOGN_512);
 /// Bridge to Falcon's infallible rand_core 0.6 interface. Only instantiated
 /// with a secret derived seed (keygen) or fresh OS entropy (signing). SHAKE's
 /// state is cleared on drop through its explicitly enabled `zeroize` feature.
-struct FalconRng(Shake256Reader);
+pub(super) struct FalconRng(Shake256Reader);
 
 impl FalconRng {
-    fn new(domain: &[u8], seed: &[u8]) -> Self {
+    pub(super) fn new(domain: &[u8], seed: &[u8]) -> Self {
         let mut shake = Shake256::default();
         shake.update(domain);
         shake.update(seed);

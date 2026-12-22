@@ -134,7 +134,14 @@ if let Some(sig) = signature {
 
 ### Signing and Verifying
 
-New keys default to **Ed25519 + ML-DSA-65**. Select
+New keys default to **Ed25519 + FN-DSA-512** (`ED25519_FNDSA512`). The
+`FNDSA512` identifier denotes the draft `fn-dsa` 0.4.0 format, which may be
+incompatible with final FIPS 206. It targets category 1 and uses an 897-byte
+public key and 666-byte signature. Key derivation uses
+`SARE/FN-DSA-512/draft-0.4/keygen/v1`; signing uses raw mode over SARE's
+SHA3-256 digest with context `SARE/FN-DSA-512/draft-0.4/v1`.
+
+Select `ED25519_MLDSA65` for category 3. Use
 `HybridSignAlgorithm::from_string("ED25519_DILITHIUM3".into())` only for legacy
 compatibility. Existing Dilithium3 keys keep their original identities and can
 still sign and verify; they are not automatically converted.
@@ -152,7 +159,7 @@ now return `Result`. Propagate their errors with `?`.
 #### Optional Falcon-512
 
 Select `HybridSignAlgorithm::from_string("ED25519_FALCON512".into())` to use
-Ed25519 + original round-3 Falcon-512. ML-DSA-65 remains the default. Falcon-512
+Ed25519 + original round-3 Falcon-512. Falcon-512
 targets NIST category **1**, versus ML-DSA-65's category **3**; its smaller
 signatures are a security-parameter tradeoff, not a security upgrade.
 
@@ -223,7 +230,9 @@ Use `SharedPublicKey::attach_validation_certificate` to check the subject and
 signature of a separately imported endorsement. Issuer trust and expiration
 must still be checked with `verify_with_issuer`. Existing fingerprints and
 legacy imports are preserved. New certificates use a compact, deduplicated v3
-envelope; general signatures and encrypted files keep their existing format.
+envelope. Attached and detached signatures use compact v3 `SARESIGN` files.
+Use `try_encode_with_magic_byte()` to write them and `decode_with_magic_byte()`
+to read both compact and legacy files. Encrypted files remain v2.
 See the [wire format and migration notes](../docs/compact-format-v3.md).
 
 #### Generate a Master Key

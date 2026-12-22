@@ -1,7 +1,6 @@
-# Compact public keys and separate certificates (v3)
+# Compact public keys, signatures and certificates (v3)
 
-This version applies **only to public-key exports and certificate envelopes**.
-General signatures, encrypted files, master-key files and their version numbers
+Encrypted files, master-key files and their version numbers
 are unchanged. Key fingerprints are computed from the same algorithm names and
 raw public-key bytes as before, never from serialized BSON or PEM.
 
@@ -35,8 +34,40 @@ bytes of BSON / 3,372 bytes of PEM**, independent of random key contents.
 Public-key readers accept old unversioned array-based BSON and v3. Explicit
 unknown/malformed versions are rejected, not retried as legacy data. V3 wire
 types are separate from the legacy in-memory key types: embedding those keys
-in existing general signatures does not change their v2 representation.
+in encrypted-file headers does not change their v2 representation.
 Older clients cannot decode the new public-key layout.
+
+## Attached and detached signatures
+
+The file starts with `SARESIGN` followed by `3` as a little-endian `u32`.
+The remaining bytes are one BSON document:
+
+```text
+{
+  signer_public_key: <full-chain v3 public key>,
+  signatures: {
+    classical: Binary(signature),
+    pq: Binary(signature)
+  },
+  message: Binary(message)  // attached only, including empty messages
+}
+```
+
+The reader derives the signing keys, algorithms and fingerprint from the
+signer's full chain. Both signatures still cover the same message and
+fingerprint as v2. Verification needs no external key file.
+
+Measured detached file sizes with X25519 + ML-KEM-768:
+
+| Signing algorithms | v2 bytes | v3 bytes |
+|---|---:|---:|
+| Ed25519 + FN-DSA-512 | 34,480 | 3,198 |
+| Ed25519 + ML-DSA-65 | 81,468 | 6,895 |
+| Ed25519 + stateless SHRINCS | 70,076 | 7,459 |
+
+Readers select the layout by header version. Versions 1 and 2 use the
+legacy decoder; unbound signatures still fail verification. Older clients
+need an upgrade to read v3 signatures.
 
 ## Certificates
 

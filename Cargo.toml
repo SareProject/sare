@@ -11,14 +11,3 @@ members = [
 [patch.crates-io]
 sare-core = { path = "sare-core" }
 sare-lib = { path = "sare-lib" }
-
-[workspace.package]
-version = "0.2.1"
-authors = ["Zola Gonano <zolagonano@protonmail.com>", "Sare Project"]
-license = "MIT OR Apache-2.0"
-repository = "https://github.com/SareProject/sare"
-homepage = "https://sareproject.github.io"
-documentation = "https://sareproject.github.io/docs"
-readme = "README.md"
-keywords = ["crypto", "encryption", "post-quantum", "security", "rust"]
-categories = ["cryptography", "command-line-utilities", "development-tools"]

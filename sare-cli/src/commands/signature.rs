@@ -59,7 +59,7 @@ impl SignatureCommand {
 
         let message = fs::read(&generate.original_file)?;
         let signature = sign_engine.sign_detached(&message)?;
-        let bson_signature = signature.encode_with_magic_byte();
+        let bson_signature = signature.try_encode_with_magic_byte()?;
         common::write_private_file(&generate.sign_file, &bson_signature)?;
 
         println!(

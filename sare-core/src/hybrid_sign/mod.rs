@@ -1,6 +1,8 @@
 pub mod error;
 mod falcon;
+mod fndsa;
 mod legacy_sign;
+mod shrincs;
 
 use crate::hybrid_sign::error::*;
 use crate::seed::Seed;
@@ -148,6 +150,10 @@ pub enum PQAlgorithm {
     MLDSA65,
     /// Original round-3 Falcon-512 with fixed-size padded signatures, not FN-DSA.
     Falcon512,
+    /// Draft fn-dsa 0.4 encoding, distinct from original Falcon.
+    FNDSA512,
+    /// Experimental stateless SHRINCS (BIP 363 draft).
+    SHRINCS,
 }
 
 impl ToString for PQAlgorithm {
@@ -156,6 +162,8 @@ impl ToString for PQAlgorithm {
             Self::Dilithium3 => String::from("Dilithium3"),
             Self::MLDSA65 => String::from("MLDSA65"),
             Self::Falcon512 => String::from("Falcon512"),
+            Self::FNDSA512 => String::from("FNDSA512"),
+            Self::SHRINCS => String::from("SHRINCS"),
         }
     }
 }
@@ -169,6 +177,8 @@ pub struct PQKeyPair {
 impl PQKeyPair {
     pub fn from_seed(seed: &Seed, pq_algorithm: PQAlgorithm) -> Self {
         match pq_algorithm {
+            PQAlgorithm::FNDSA512 => fndsa::keypair_from_seed(seed),
+            PQAlgorithm::SHRINCS => shrincs::keypair_from_seed(seed),
             PQAlgorithm::Falcon512 => falcon::keypair_from_seed(seed),
             PQAlgorithm::Dilithium3 => legacy_sign::keypair_from_seed(seed),
             PQAlgorithm::MLDSA65 => {
@@ -233,6 +243,8 @@ impl<'a> PQSignature<'a> {
 
         match signature_algorithm {
             PQAlgorithm::Falcon512 => falcon::sign(self.keypair, message),
+            PQAlgorithm::FNDSA512 => fndsa::sign(self.keypair, message),
+            PQAlgorithm::SHRINCS => shrincs::sign(self.keypair, message),
             PQAlgorithm::Dilithium3 => legacy_sign::sign(&self.keypair.secret_key, message),
             PQAlgorithm::MLDSA65 => {
                 let seed = Zeroizing::new(
@@ -257,6 +269,8 @@ impl<'a> PQSignature<'a> {
     ) -> Result<bool, HybridSignError> {
         match signature_algorithm {
             PQAlgorithm::Falcon512 => falcon::verify(public_key, message, signature),
+            PQAlgorithm::FNDSA512 => fndsa::verify(public_key, message, signature),
+            PQAlgorithm::SHRINCS => shrincs::verify(public_key, message, signature),
             PQAlgorithm::Dilithium3 => legacy_sign::verify(public_key, message, signature),
             PQAlgorithm::MLDSA65 => {
                 let public_key = ml_dsa::VerifyingKey::<MlDsa65>::new_from_slice(public_key)
