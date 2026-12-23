@@ -1,0 +1,5 @@
+/target
+/corpus/*/*
+!/corpus/decode/seed-*
+/artifacts
+/coverage
