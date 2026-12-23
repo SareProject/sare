@@ -14,7 +14,7 @@ use std::vec;
 
 const AEAD_BUFFER_LEN: usize = 2048;
 const AEAD_TAG_LEN: usize = 16;
-const XCHACHA20POLY1305_NONCE_LEN: usize = 19;
+pub(crate) const XCHACHA20POLY1305_NONCE_LEN: usize = 19;
 
 /// A full STREAM frame carries the encrypted chunk plus the AEAD tag
 const FULL_FRAME_LEN: usize = AEAD_BUFFER_LEN + AEAD_TAG_LEN;
@@ -210,7 +210,7 @@ pub struct Encryptor {
 impl Encryptor {
     pub fn new(input_key: SecretBox<[u8]>, algorithm: EncryptionAlgorithm) -> Self {
         // TODO: Implement get_nonce_length() function for EncryptionAlgorithm enum
-        let mut nonce = vec![0; 19];
+        let mut nonce = vec![0; XCHACHA20POLY1305_NONCE_LEN];
         let mut rng = rand::rng();
         rng.fill_bytes(&mut nonce);
 

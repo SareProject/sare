@@ -78,7 +78,8 @@ impl Object {
         let body = encode(fields)?;
         let mut output = Vec::with_capacity(PREFIX_LENGTH + body.len());
         output.extend(self.magic());
-        output.extend((body.len() as u32).to_le_bytes());
+        let length = u32::try_from(body.len()).map_err(|_| Error::InvalidLength)?;
+        output.extend(length.to_le_bytes());
         output.extend(body);
         Ok(output)
     }

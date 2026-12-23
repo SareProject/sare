@@ -138,7 +138,7 @@ impl Encryptor {
             .into(),
         );
 
-        let kdf_salt = PKDF::generate_salt();
+        let kdf_salt = HKDF::generate_salt();
         let encryption_key = HKDF::new(
             &concated_shared_secrets,
             kdf_salt.to_owned(),

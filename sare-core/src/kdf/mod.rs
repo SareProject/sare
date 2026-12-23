@@ -22,13 +22,17 @@ impl HKDFAlgorithm {
     }
 }
 
+pub(crate) const HKDF_SALT_LEN: usize = 8;
+pub(crate) const PKDF_SALT_LEN: usize = 16;
+
 pub trait KDF {
+    const SALT_LEN: usize;
     fn generate_salt() -> Vec<u8> {
-        let mut salt_buffer = [0u8; 8];
+        let mut salt_buffer = vec![0u8; Self::SALT_LEN];
 
         rand::rng().fill_bytes(&mut salt_buffer);
 
-        salt_buffer.to_vec()
+        salt_buffer
     }
 }
 
@@ -117,7 +121,13 @@ pub struct PKDF<'a> {
     pub algorithm: PKDFAlgorithm,
 }
 
-impl KDF for PKDF<'_> {}
+impl KDF for PKDF<'_> {
+    const SALT_LEN: usize = PKDF_SALT_LEN;
+}
+
+impl KDF for HKDF<'_> {
+    const SALT_LEN: usize = HKDF_SALT_LEN;
+}
 
 impl<'a> PKDF<'a> {
     pub fn new(input_data: &'a SecretBox<[u8]>, salt: Vec<u8>, algorithm: PKDFAlgorithm) -> Self {

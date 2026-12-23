@@ -13,6 +13,9 @@ use zeroize::Zeroizing;
 use serde::{Deserialize, Serialize};
 use sha2::Digest;
 
+pub(crate) const ED25519_PUBLIC_KEY_LEN: usize = ed25519::PublicKey::BYTES;
+pub(crate) const ED25519_SIGNATURE_LEN: usize = ed25519::Signature::BYTES;
+
 const ED25519_MAGIC_BYTES: [u8; 4] = [25, 85, 210, 14]; // 0xED25519 in LittleEndian
 const MLDSA65_DOMAIN: &[u8] = b"SARE/ML-DSA-65/FIPS-204/v1";
 const MLDSA65_SIGNING_CONTEXT: &[u8] = b"SARE/ML-DSA-65/v1";
@@ -151,6 +154,26 @@ pub enum PQAlgorithm {
     FNDSA512,
     /// SLH-DSA-SHA2-128f (FIPS 205).
     SLHDSASHA2128F,
+}
+
+impl PQAlgorithm {
+    pub(crate) fn public_length(self) -> usize {
+        match self {
+            Self::MLDSA65 => 1952,
+            Self::SLHDSASHA2128F => 32,
+            Self::FNDSA512 => fndsa::PUBLIC_SIZE,
+            Self::Falcon512 => falcon::PUBLIC_KEY_SIZE,
+        }
+    }
+
+    pub fn signature_length(self) -> usize {
+        match self {
+            Self::MLDSA65 => 3309,
+            Self::SLHDSASHA2128F => 17088,
+            Self::FNDSA512 => fndsa::SIGNATURE_SIZE,
+            Self::Falcon512 => falcon::SIGNATURE_SIZE,
+        }
+    }
 }
 
 impl ToString for PQAlgorithm {

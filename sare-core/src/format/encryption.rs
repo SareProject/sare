@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::encryption::EncryptionAlgorithm;
 use crate::hybrid_kem::{DHAlgorithm, KEMAlgorithm};
-use crate::kdf::{HKDFAlgorithm, PKDFAlgorithm};
+use crate::kdf::{HKDFAlgorithm, PKDF_SALT_LEN, PKDFAlgorithm};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct KEMMetadataFormat {
@@ -58,7 +58,7 @@ impl PKDFMetadataFormat {
         else {
             return Err(Error::InvalidField.into());
         };
-        if salt.len() != 8 {
+        if salt.len() != PKDF_SALT_LEN {
             return Err(Error::InvalidLength.into());
         }
         let metadata = Self {
@@ -74,11 +74,39 @@ impl PKDFMetadataFormat {
     }
 
     fn validate(&self) -> Result<(), super::FormatError> {
-        if self.pkdf_salt.len() != 8 {
+        if self.pkdf_salt.len() != PKDF_SALT_LEN {
             return Err(sare_format::Error::InvalidLength.into());
         }
         self.pkdf_algorithm
             .validate()
             .map_err(|e| super::FormatError::InvalidPKDFParameters(e.to_string()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kdf::{KDF, PKDF};
+    use sare_format::Field::*;
+
+    #[test]
+    fn v4_scrypt_requires_a_128_bit_salt() {
+        let metadata = PKDFMetadataFormat {
+            pkdf_algorithm: PKDFAlgorithm::Scrypt(17, 8, 12),
+            pkdf_salt: PKDF::generate_salt(),
+        };
+        let decoded = PKDFMetadataFormat::decode(&metadata.encode().unwrap()).unwrap();
+        assert_eq!(decoded.pkdf_salt.len(), 16);
+        assert_eq!(decoded.pkdf_salt, metadata.pkdf_salt);
+        for length in [0, 8, 15, 17] {
+            let bytes = sare_format::encode(&[
+                Number(1, 1),
+                Bytes(2, &vec![0; length]),
+                Number(3, 17),
+                Number(4, 8),
+                Number(5, 12),
+            ]).unwrap();
+            assert!(PKDFMetadataFormat::decode(&bytes).is_err());
+        }
     }
 }

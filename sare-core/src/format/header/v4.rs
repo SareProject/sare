@@ -1,10 +1,12 @@
 use super::{FormatError, HeaderFormat, HeaderMetadataFormat};
-use crate::encryption::EncryptionAlgorithm;
+use crate::encryption::{EncryptionAlgorithm, XCHACHA20POLY1305_NONCE_LEN};
 use crate::format::encryption::{EncryptionMetadataFormat, KEMMetadataFormat, PKDFMetadataFormat};
 use crate::format::signature::{SignatureFormat, SignatureMetadataFormat};
-use crate::hybrid_kem::{DHAlgorithm, KEMAlgorithm};
+use crate::hybrid_kem::{
+    DHAlgorithm, KEMAlgorithm, MLKEM768_CIPHERTEXT_LEN, X25519_PUBLIC_KEY_LEN,
+};
 use crate::hybrid_sign::{ECAlgorithm, PQAlgorithm};
-use crate::kdf::HKDFAlgorithm;
+use crate::kdf::{HKDF_SALT_LEN, HKDFAlgorithm};
 use sare_format::{Error, Field::*, Fields, Object};
 
 impl HeaderMetadataFormat {
@@ -14,7 +16,7 @@ impl HeaderMetadataFormat {
         if !matches!(
             encryption.encryption_algorithm,
             EncryptionAlgorithm::XCHACHA20POLY1305
-        ) || nonce.len() != 19
+        ) || nonce.len() != XCHACHA20POLY1305_NONCE_LEN
             || self.comment.is_some()
         {
             return Err(Error::InvalidField.into());
@@ -32,9 +34,9 @@ impl HeaderMetadataFormat {
             }
             (None, Some(kem), Some(signing))
                 if matches!(kem.hkdf_algorithm, HKDFAlgorithm::SHA256)
-                    && kem.dh_sender_public_key.len() == 32
-                    && kem.kem_ciphertext.len() == 1088
-                    && kem.kdf_salt.len() == 8 =>
+                    && kem.dh_sender_public_key.len() == X25519_PUBLIC_KEY_LEN
+                    && kem.kem_ciphertext.len() == MLKEM768_CIPHERTEXT_LEN
+                    && kem.kdf_salt.len() == HKDF_SALT_LEN =>
             {
                 fields.extend([
                     Number(4, 1),
@@ -54,7 +56,7 @@ impl HeaderMetadataFormat {
         let [Number(1, 1), Bytes(2, nonce), body @ ..] = fields.as_slice() else {
             return Err(Error::InvalidField.into());
         };
-        if nonce.len() != 19 {
+        if nonce.len() != XCHACHA20POLY1305_NONCE_LEN {
             return Err(Error::InvalidLength.into());
         }
         let mut encryption = EncryptionMetadataFormat {
@@ -74,7 +76,10 @@ impl HeaderMetadataFormat {
                 Bytes(6, ciphertext),
                 Bytes(7, salt),
                 Number(8, suite),
-            ] if dh.len() == 32 && ciphertext.len() == 1088 && salt.len() == 8 => {
+            ] if dh.len() == X25519_PUBLIC_KEY_LEN
+                && ciphertext.len() == MLKEM768_CIPHERTEXT_LEN
+                && salt.len() == HKDF_SALT_LEN =>
+            {
                 encryption.kem_metadata = Some(KEMMetadataFormat {
                     dh_algorithm: DHAlgorithm::X25519,
                     kem_algorithm: KEMAlgorithm::MLKEM768,

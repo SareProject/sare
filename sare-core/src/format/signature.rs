@@ -12,7 +12,7 @@ use crate::format::compact::{FORMAT_VERSION, FullChainV3, HybridSignaturesV3};
 use crate::format::error::ErrSection;
 use crate::format::error::FormatError;
 use crate::format::keys::FullChainPublicKeyFormat;
-use crate::hybrid_sign::{ECAlgorithm, PQAlgorithm};
+use crate::hybrid_sign::{ECAlgorithm, ED25519_SIGNATURE_LEN, PQAlgorithm};
 #[cfg(feature = "legacy-bson")]
 use byteorder::{LittleEndian, ReadBytesExt};
 
@@ -66,7 +66,7 @@ impl SignatureFormat {
             .as_ref()
             .ok_or(Error::InvalidField)?;
         if !self.matches_signer(key, metadata)
-            || self.ec_signature.len() != 64
+            || self.ec_signature.len() != ED25519_SIGNATURE_LEN
             || self.pq_signature.len() != metadata.pq_algorithm.signature_length()
         {
             return Err(Error::InvalidField.into());
@@ -98,7 +98,8 @@ impl SignatureFormat {
         };
         let key = FullChainPublicKeyFormat::decode(key)?;
         let signing = &key.signature_public_key;
-        if ec.len() != 64 || pq.len() != signing.pq_algorithm.signature_length() {
+        if ec.len() != ED25519_SIGNATURE_LEN || pq.len() != signing.pq_algorithm.signature_length()
+        {
             return Err(Error::InvalidLength.into());
         }
         let message = match (kind, rest) {

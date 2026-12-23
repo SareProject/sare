@@ -12,6 +12,10 @@ use std::string::ToString;
 
 use crate::hybrid_kem::error::*;
 
+pub(crate) const X25519_PUBLIC_KEY_LEN: usize = x25519::PublicKey::BYTES;
+pub(crate) const MLKEM768_PUBLIC_KEY_LEN: usize = 1184;
+pub(crate) const MLKEM768_CIPHERTEXT_LEN: usize = 1088;
+
 const X25519_MAGIC_BYTES: [u8; 4] = [25, 85, 2, 0]; // 0x25519 in LittleEndian
 const MLKEM768_DOMAIN: &[u8] = b"SARE/ML-KEM-768/FIPS-203/v1";
 
