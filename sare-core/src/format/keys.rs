@@ -1,3 +1,4 @@
+use crate::format::wire;
 #[cfg(feature = "legacy-bson")]
 mod legacy;
 
@@ -68,7 +69,7 @@ impl EncodablePublic for SignaturePublicKeyFormat {
     fn decode_pem(pem_public_key: &str) -> Result<Self, FormatError> {
         let pem = pem::parse(pem_public_key)?;
 
-        if sare_format::has_prefix(pem.contents()) {
+        if wire::has_prefix(pem.contents()) {
             Self::decode(pem.contents())
         } else {
             #[cfg(feature = "legacy-bson")]
@@ -77,7 +78,7 @@ impl EncodablePublic for SignaturePublicKeyFormat {
             }
             #[cfg(not(feature = "legacy-bson"))]
             {
-                Err(sare_format::Error::InvalidPrefix.into())
+                Err(wire::Error::InvalidPrefix.into())
             }
         }
     }
@@ -131,7 +132,7 @@ impl EncodablePublic for EncryptionPublicKeyFormat {
     fn decode_pem(pem_public_key: &str) -> Result<Self, FormatError> {
         let pem = pem::parse(pem_public_key)?;
 
-        if sare_format::has_prefix(pem.contents()) {
+        if wire::has_prefix(pem.contents()) {
             Self::decode(pem.contents())
         } else {
             #[cfg(feature = "legacy-bson")]
@@ -140,7 +141,7 @@ impl EncodablePublic for EncryptionPublicKeyFormat {
             }
             #[cfg(not(feature = "legacy-bson"))]
             {
-                Err(sare_format::Error::InvalidPrefix.into())
+                Err(wire::Error::InvalidPrefix.into())
             }
         }
     }
@@ -176,7 +177,7 @@ impl EncodablePublic for FullChainPublicKeyFormat {
     fn decode_pem(pem_public_key: &str) -> Result<Self, FormatError> {
         let pem = pem::parse(pem_public_key)?;
 
-        if sare_format::has_prefix(pem.contents()) {
+        if wire::has_prefix(pem.contents()) {
             Self::decode(pem.contents())
         } else {
             #[cfg(feature = "legacy-bson")]
@@ -185,7 +186,7 @@ impl EncodablePublic for FullChainPublicKeyFormat {
             }
             #[cfg(not(feature = "legacy-bson"))]
             {
-                Err(sare_format::Error::InvalidPrefix.into())
+                Err(wire::Error::InvalidPrefix.into())
             }
         }
     }
@@ -235,7 +236,7 @@ pub struct SecretKeyFormat {
 impl SecretKeyFormat {
     pub fn encode_armored(&self) -> Result<SecretString, FormatError> {
         use crate::encryption::EncryptionAlgorithm;
-        use sare_format::{Error, Field::*, Object};
+        use crate::format::wire::{Error, Field::*, Object};
         let mut fields = vec![Number(1, self.pq_algorithm.suite()), Number(2, 1)];
         let params;
         let seed = self.master_seed.expose_secret();
@@ -263,7 +264,7 @@ impl SecretKeyFormat {
     fn decode_v4(input: &[u8]) -> Result<Self, FormatError> {
         use super::encryption::PKDFMetadataFormat;
         use crate::encryption::EncryptionAlgorithm;
-        use sare_format::{Error, Field::*, Object};
+        use crate::format::wire::{Error, Field::*, Object};
         let (fields, seed) = Object::MasterKey.split(input)?;
         let [Number(1, suite), Number(2, 1), protection @ ..] = fields.as_slice() else {
             return Err(Error::InvalidField.into());
@@ -325,10 +326,10 @@ impl EncodableSecret for SecretKeyFormat {
         let pem = pem::parse(pem_master_key.expose_secret())?;
 
         if pem.tag() != MASTER_KEY_PEM_TAG {
-            return Err(sare_format::Error::InvalidPrefix.into());
+            return Err(wire::Error::InvalidPrefix.into());
         }
         let data: SecretBox<[u8]> = SecretBox::new(pem.into_contents().into());
-        if sare_format::has_prefix(data.expose_secret()) {
+        if wire::has_prefix(data.expose_secret()) {
             Self::decode_v4(data.expose_secret())
         } else {
             #[cfg(feature = "legacy-bson")]
@@ -337,7 +338,7 @@ impl EncodableSecret for SecretKeyFormat {
             }
             #[cfg(not(feature = "legacy-bson"))]
             {
-                Err(sare_format::Error::InvalidPrefix.into())
+                Err(wire::Error::InvalidPrefix.into())
             }
         }
     }

@@ -1,6 +1,6 @@
 [package]
 name = "sare-lib"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2024"
 
 authors = ["Zola Gonano <zolagonano@protonmail.com>", "Sare Project"]
@@ -20,6 +20,6 @@ default = []
 legacy-bson = ["sare-core/legacy-bson"]
 
 [dependencies]
-sare-core = { version = "0.2.1", default-features = false }
+sare-core = { path = "../sare-core", version = "0.3.0", default-features = false }
 secrecy = "0.10.3"
 tempfile = "3.27.0"

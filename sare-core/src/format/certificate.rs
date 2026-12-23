@@ -1,3 +1,4 @@
+use crate::format::wire;
 #[cfg(feature = "legacy-bson")]
 mod legacy;
 
@@ -32,9 +33,11 @@ impl Issuer {
             email: input[start + 1..end].trim().to_string(),
         })
     }
+}
 
-    pub fn to_string(&self) -> String {
-        format!("{} <{}>", self.name, self.email)
+impl std::fmt::Display for Issuer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} <{}>", self.name, self.email)
     }
 }
 
@@ -84,7 +87,7 @@ pub struct CertificateFormat {
 
 impl CertificateFormat {
     pub fn encode(&self) -> Result<Vec<u8>, super::FormatError> {
-        use sare_format::Field::*;
+        use crate::format::wire::Field::*;
         let mut fields = vec![Text(1, &self.issuer.name), Text(2, &self.issuer.email)];
         if let Some(expiry) = self.expiry_date {
             fields.push(Number(3, expiry));
@@ -107,12 +110,12 @@ impl CertificateFormat {
                 ),
             ]),
         }
-        Ok(sare_format::encode(&fields)?)
+        Ok(wire::encode(&fields)?)
     }
 
     pub fn decode(input: &[u8]) -> Result<Self, super::FormatError> {
-        use sare_format::{Error, Field::*};
-        let fields = sare_format::Fields::decode(input)?;
+        use crate::format::wire::{Error, Field::*};
+        let fields = wire::Fields::decode(input)?;
         let [Text(1, name), Text(2, email), body @ ..] = fields.as_slice() else {
             return Err(Error::InvalidField.into());
         };

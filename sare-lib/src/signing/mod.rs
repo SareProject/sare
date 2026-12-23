@@ -4,7 +4,7 @@ use sare_core::{
         signature::{SignatureFormat, SignatureHeaderFormat, SignatureMetadataFormat},
         wire::VERSION as FORMAT_VERSION,
     },
-    hybrid_sign::{ECSignature, PQSignature},
+    hybrid_sign::{ECSignature, PQSignature, error::HybridSignError},
 };
 
 use crate::{SareError, keys::MasterKey};
@@ -79,11 +79,10 @@ impl Signing {
         let merged_message =
             Self::merge_message_with_fingerprint(message, &signature.fullchain_fingerprint);
 
-        let signature_metadata = signature.signature_metadata.as_ref().ok_or_else(|| {
-            SareError::CoreError(sare_core::CoreErrorKind::HybridSign(
-                sare_core::hybrid_sign::error::HybridSignError::Unexpected,
-            ))
-        })?;
+        let signature_metadata = signature
+            .signature_metadata
+            .as_ref()
+            .ok_or(HybridSignError::Unexpected)?;
 
         // A signed fingerprint is only a claim until it is bound to the keys
         // that actually verify the signature
@@ -127,11 +126,10 @@ impl Signing {
         issuer_public_key: &SignaturePublicKeyFormat,
     ) -> Result<bool, SareError> {
         let signature = &signature_header.signature;
-        let signature_metadata = signature.signature_metadata.as_ref().ok_or_else(|| {
-            SareError::CoreError(sare_core::CoreErrorKind::HybridSign(
-                sare_core::hybrid_sign::error::HybridSignError::Unexpected,
-            ))
-        })?;
+        let signature_metadata = signature
+            .signature_metadata
+            .as_ref()
+            .ok_or(HybridSignError::Unexpected)?;
 
         if signature.ec_public_key != issuer_public_key.ec_public_key
             || signature.pq_public_key != issuer_public_key.pq_public_key
@@ -147,11 +145,10 @@ impl Signing {
     /// Verify an attached signature
     pub fn verify_attached(signature_header: &SignatureHeaderFormat) -> Result<bool, SareError> {
         let signature = &signature_header.signature;
-        let message = signature.message.as_ref().ok_or_else(|| {
-            SareError::CoreError(sare_core::CoreErrorKind::HybridSign(
-                sare_core::hybrid_sign::error::HybridSignError::Unexpected,
-            ))
-        })?;
+        let message = signature
+            .message
+            .as_ref()
+            .ok_or(HybridSignError::Unexpected)?;
 
         Self::verify(signature_header, message)
     }

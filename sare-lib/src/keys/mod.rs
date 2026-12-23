@@ -84,6 +84,16 @@ pub struct MasterKey {
     master_seed: Seed,
 }
 
+impl Clone for MasterKey {
+    fn clone(&self) -> Self {
+        MasterKey {
+            hybrid_kem_algorithm: self.hybrid_kem_algorithm,
+            hybrid_sign_algorithm: self.hybrid_sign_algorithm,
+            master_seed: Seed::new(self.master_seed.clone_raw_seed()),
+        }
+    }
+}
+
 impl MasterKey {
     pub fn generate(
         hybrid_kem_algorithm: HybridKEMAlgorithm,
@@ -95,14 +105,6 @@ impl MasterKey {
             hybrid_kem_algorithm,
             hybrid_sign_algorithm,
             master_seed,
-        }
-    }
-
-    pub fn clone(&self) -> Self {
-        MasterKey {
-            hybrid_kem_algorithm: self.hybrid_kem_algorithm,
-            hybrid_sign_algorithm: self.hybrid_sign_algorithm,
-            master_seed: Seed::new(self.master_seed.clone_raw_seed()),
         }
     }
 

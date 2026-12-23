@@ -1,3 +1,4 @@
+use crate::format::wire;
 #[cfg(feature = "legacy-bson")]
 use byteorder::{LittleEndian, ReadBytesExt};
 use serde::{Deserialize, Serialize};
@@ -16,7 +17,7 @@ use crate::format::signature::*;
 
 #[cfg(feature = "legacy-bson")]
 use super::EncodablePublic;
-use sare_format::Object;
+use crate::format::wire::Object;
 
 mod v4;
 
@@ -105,13 +106,13 @@ impl HeaderFormat {
     }
 
     pub fn encode(&self) -> Result<Vec<u8>, FormatError> {
-        if self.version == sare_format::VERSION {
+        if self.version == wire::VERSION {
             return self.encode_v4();
         }
         #[cfg(feature = "legacy-bson")]
         {
             if !matches!(self.version, 1 | 2) {
-                return Err(sare_format::Error::InvalidPrefix.into());
+                return Err(wire::Error::InvalidPrefix.into());
             }
             let mut header: Vec<u8> = Vec::new();
             header.extend(MAGIC_BYTES);
@@ -139,12 +140,12 @@ impl HeaderFormat {
         }
         #[cfg(not(feature = "legacy-bson"))]
         {
-            Err(sare_format::Error::InvalidPrefix.into())
+            Err(wire::Error::InvalidPrefix.into())
         }
     }
 
     pub fn decode(header: &[u8]) -> Result<Self, FormatError> {
-        if sare_format::has_prefix(header) {
+        if wire::has_prefix(header) {
             return Self::decode_v4(header);
         }
         #[cfg(feature = "legacy-bson")]
@@ -163,7 +164,7 @@ impl HeaderFormat {
 
             let version = Self::read_u32(header, &mut cursor)?;
             if !matches!(version, 1 | 2) {
-                return Err(sare_format::Error::InvalidPrefix.into());
+                return Err(wire::Error::InvalidPrefix.into());
             }
             let metadata_length = Self::read_length(header, &mut cursor)?;
 
@@ -194,7 +195,7 @@ impl HeaderFormat {
         }
         #[cfg(not(feature = "legacy-bson"))]
         {
-            Err(sare_format::Error::InvalidPrefix.into())
+            Err(wire::Error::InvalidPrefix.into())
         }
     }
 
@@ -208,15 +209,15 @@ impl HeaderFormat {
     pub fn separate_header<R: Read>(reader: &mut R) -> io::Result<Vec<u8>> {
         let mut magic = [0u8; MAGIC_BYTES.len()];
         reader.read_exact(&mut magic)?;
-        if sare_format::has_prefix(&magic) {
-            let mut bytes = vec![0; sare_format::PREFIX_LENGTH];
+        if wire::has_prefix(&magic) {
+            let mut bytes = vec![0; wire::PREFIX_LENGTH];
             bytes[..magic.len()].copy_from_slice(&magic);
             reader.read_exact(&mut bytes[magic.len()..])?;
             let length = Object::EncryptedFile
                 .length(&bytes)
                 .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
-            bytes.resize(sare_format::PREFIX_LENGTH + length, 0);
-            reader.read_exact(&mut bytes[sare_format::PREFIX_LENGTH..])?;
+            bytes.resize(wire::PREFIX_LENGTH + length, 0);
+            reader.read_exact(&mut bytes[wire::PREFIX_LENGTH..])?;
             return Ok(bytes);
         }
         if !cfg!(feature = "legacy-bson") || &magic != MAGIC_BYTES {
@@ -258,7 +259,7 @@ impl HeaderFormat {
     /// the signature itself is never covered by the signature
     pub fn rebuild_unsigned_header(header: &[u8]) -> Result<Vec<u8>, FormatError> {
         Self::decode(header)?;
-        if sare_format::has_prefix(header) {
+        if wire::has_prefix(header) {
             return Self::unsigned_v4(header);
         }
         #[cfg(feature = "legacy-bson")]
@@ -286,7 +287,7 @@ impl HeaderFormat {
         }
         #[cfg(not(feature = "legacy-bson"))]
         {
-            Err(sare_format::Error::InvalidPrefix.into())
+            Err(wire::Error::InvalidPrefix.into())
         }
     }
 

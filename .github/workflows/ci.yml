@@ -1,23 +1,66 @@
-name: Cargo Build & Test
+name: Rust CI
 
 on:
   push:
   pull_request:
 
-env: 
+permissions:
+  contents: read
+
+env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  build_and_test:
-    name: Rust project - latest
+  quality:
+    name: Formatting and Clippy
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        toolchain:
-          - stable
-          - nightly
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7.0.1
-      - run: rustup update ${{ matrix.toolchain }} && rustup default ${{ matrix.toolchain }}
-      - run: cargo build --locked --workspace --verbose
-      - run: cargo test --locked --workspace --verbose
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      - run: cargo +stable fmt --all -- --check
+      - run: cargo +stable fmt --manifest-path fuzz/Cargo.toml -- --check
+      - run: cargo +stable clippy --locked --workspace --all-targets --no-default-features -- -D warnings
+      - run: cargo +stable clippy --locked --workspace --all-targets --features legacy-bson -- -D warnings
+      - run: cargo +stable clippy --locked --manifest-path fuzz/Cargo.toml --all-targets -- -D warnings
+
+  test:
+    name: Tests (${{ matrix.toolchain }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        toolchain: [stable, nightly]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: rustup toolchain install ${{ matrix.toolchain }} --profile minimal
+      - run: cargo +${{ matrix.toolchain }} build --locked --workspace
+      - run: cargo +${{ matrix.toolchain }} test --locked --workspace --no-default-features
+      - run: cargo +${{ matrix.toolchain }} test --locked --workspace --features legacy-bson
+
+  dependencies:
+    name: Dependency checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b
+        with:
+          tool: cargo-deny@0.22.3,cargo-audit@0.22.2
+      - run: cargo deny --locked --all-features check
+      - run: cargo deny --locked --manifest-path fuzz/Cargo.toml --config deny.toml check
+      - run: cargo audit --deny warnings
+      - run: cargo audit --deny warnings --file fuzz/Cargo.lock
+
+  fuzz:
+    name: Decoder fuzz smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: rustup toolchain install nightly --profile minimal
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b
+        with:
+          tool: cargo-fuzz@0.13.2
+      - run: cargo +nightly fuzz run --target x86_64-unknown-linux-gnu decode -- -max_total_time=30 -timeout=10 -max_len=65548 -print_final_stats=1

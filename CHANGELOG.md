@@ -9,30 +9,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-23
+
+### Before upgrading
+- Kyber768, Dilithium3, and SHRINCS were removed. See the [migration notes](README.md#removed-algorithms).
+- To read older BSON files, build with `--features legacy-bson`.
+- Early v4 files and master keys with 8-byte password salts need the earlier build.
+
 ### Added
-- Default new signing keys to `ED25519_FNDSA512` (category 1, draft `fn-dsa` 0.4.0). The 897-byte PQ public key and 666-byte signature require updated readers. Encryption defaults to `X25519_MLKEM768`.
-- Add compact v3 public-key and certificate envelopes using BSON binary fields. Certificates include the signer bundle once and authenticate a domain-separated version/payload/fingerprint transcript. Retain legacy key and certificate readers without weakening signature identity checks.
-- Store validation certificates separately as `validations/VALID_<subject-fingerprint>.asc`. Add explicit `masterkey generate --validation-issuer <id>` and `recipient add --validation-cert <path>`; ordinary generation no longer selects an older key. Key list/info loads separate certificates, and recipient trust uses local public keys without unlocking private keys.
-- Add opt-in `ED25519_FALCON512` using exact-pinned pure-Rust `fn-dsa` 0.3.0 in original round-3 Falcon mode (not prospective FN-DSA). Use a separate deterministic key-derivation domain, 666-byte padded PQ signatures, fallible OS-seeded signing randomness and a production signature self-check. Falcon-512 targets category 1 and no independent audit of this Rust implementation has been verified.
-- Add X25519 + ML-KEM-768 (FIPS 203) using RustCrypto `ml-kem` with secret-key zeroization enabled, distinct algorithm metadata and domain-separated deterministic key derivation.
-- Add Ed25519 + ML-DSA-65 using RustCrypto `ml-dsa` 0.1.2 with zeroization enabled, a distinct 32-byte seed-derivation domain, and hedged signing with context `SARE/ML-DSA-65/v1`. Preserve SARE's external SHA3-256 prehash; this is not HashML-DSA. The upstream implementation has not been independently audited.
+- Export public keys as binary or PEM without unlocking the master key.
+- Added signing options: ML-DSA-65, Falcon-512, and SLH-DSA-SHA2-128f.
+- Added fuzz tests for v4 objects and file headers.
 
 ### Changed
-- Write attached and detached signatures as compact v3 `SARESIGN` files. Legacy signatures remain readable for supported algorithms. Encrypted files remain v2.
-- Public-key exports no longer bundle validation certificates. Export them explicitly with `Certificate::export`; existing key fingerprints and master-key storage remain unchanged. See `docs/compact-format-v3.md` for wire details and compatibility.
-- Remove legacy Kyber768 and Dilithium3 and replace experimental SHRINCS with `ED25519_SLHDSASHA2128F` (SLH-DSA-SHA2-128f, FIPS 205). See [migration notes](README.md#removed-algorithms) before upgrading.
-- Replace `HybridKEMAlgorithm::from_string` and `HybridSignAlgorithm::from_string` with fallible `FromStr` implementations. Explicit unknown names now return errors instead of selecting defaults.
-- **Breaking API change:** PQ signing methods, attached/detached signing, and certificate creation/revocation now return `Result` so signing failures propagate through encryption and CLI operations rather than panicking.
+- Keys, signatures, certificates, and encrypted file headers now use v4 CBOR.
+- New keys use X25519 + ML-KEM-768 for encryption and Ed25519 + draft FN-DSA-512 for signing.
+- Password encryption now uses Argon2id by default. Both Argon2id and scrypt use 16-byte salts.
+- Validation certificates are now stored separately from public keys.
+- Rust callers now use `FromStr` for algorithm names. Signing and certificate creation return `Result`.
 
 ### Security
-- Bind signature fingerprints to the full-chain public key and the keys that verify both signatures. Reject legacy signatures without this binding and unsigned asymmetric files.
-- Consume core encryptors on use to prevent accidental AEAD nonce reuse, validate encryption nonce lengths, and check parallel frame-counter increments.
-- Stage decrypted plaintext in a private temporary file until the complete stream and sender signature are authenticated.
-- Reject malformed signature and public-key inputs without panicking, check inner header lengths without overflow, and enforce the header size and exact framing in direct decoding too.
-- Bound combined scrypt memory and work costs before deriving keys from untrusted parameters.
-- Reject encrypted master-key imports without a passphrase, invalid seed lengths, and unsupported master-key encryption algorithms.
-- Publish CLI encryption, decryption, and detached-signature outputs without overwriting existing paths. Failed operations no longer delete unrelated output files.
-- Create private Unix directories with `0700` permissions and sensitive files with `0600`, including temporary files. Tighten existing SARE directories and reject symlink directories.
+- Reject unknown algorithms, invalid headers, and excessive password hashing costs.
+- Check that signatures match the full public key. Reject unsigned recipient-encrypted files.
+- Verify the whole file before writing decrypted output.
+- Prevent accidental nonce reuse and refuse to overwrite existing output files.
+- Restrict access to private files and directories on Unix.
 
 ---
 

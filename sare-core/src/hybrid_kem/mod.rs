@@ -8,7 +8,6 @@ use secrecy::{ExposeSecret, SecretBox};
 use zeroize::Zeroizing;
 
 use serde::{Deserialize, Serialize};
-use std::string::ToString;
 
 use crate::hybrid_kem::error::*;
 
@@ -24,10 +23,10 @@ pub enum DHAlgorithm {
     X25519,
 }
 
-impl ToString for DHAlgorithm {
-    fn to_string(&self) -> String {
+impl std::fmt::Display for DHAlgorithm {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::X25519 => String::from("X25519"),
+            Self::X25519 => f.write_str("X25519"),
         }
     }
 }
@@ -109,10 +108,10 @@ pub enum KEMAlgorithm {
     MLKEM768,
 }
 
-impl ToString for KEMAlgorithm {
-    fn to_string(&self) -> String {
+impl std::fmt::Display for KEMAlgorithm {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::MLKEM768 => String::from("MLKEM768"),
+            Self::MLKEM768 => f.write_str("MLKEM768"),
         }
     }
 }
@@ -220,6 +219,8 @@ impl<'a> Decapsulation<'a> {
     }
 }
 
+pub type SharedSecrets = (SecretBox<[u8]>, SecretBox<[u8]>);
+
 pub struct HybridKEM {
     pub dh_keypair: DHKeyPair,
     pub kem_keypair: KEMKeyPair,
@@ -237,7 +238,7 @@ impl HybridKEM {
         &self,
         kem_cipher_text: &[u8],
         dh_sender_public_key: &[u8],
-    ) -> Result<(SecretBox<[u8]>, SecretBox<[u8]>), HybridKEMError> {
+    ) -> Result<SharedSecrets, HybridKEMError> {
         let binding = dh_sender_public_key.to_vec();
         let diffie_hellman = DiffieHellman::new(&self.dh_keypair, &binding);
         let kem_decapsulation =

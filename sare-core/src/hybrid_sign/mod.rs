@@ -25,10 +25,10 @@ pub enum ECAlgorithm {
     Ed25519,
 }
 
-impl ToString for ECAlgorithm {
-    fn to_string(&self) -> String {
+impl std::fmt::Display for ECAlgorithm {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Ed25519 => String::from("Ed25519"),
+            Self::Ed25519 => f.write_str("Ed25519"),
         }
     }
 }
@@ -176,13 +176,13 @@ impl PQAlgorithm {
     }
 }
 
-impl ToString for PQAlgorithm {
-    fn to_string(&self) -> String {
+impl std::fmt::Display for PQAlgorithm {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::MLDSA65 => String::from("MLDSA65"),
-            Self::Falcon512 => String::from("Falcon512"),
-            Self::FNDSA512 => String::from("FNDSA512"),
-            Self::SLHDSASHA2128F => String::from("SLHDSASHA2128F"),
+            Self::MLDSA65 => f.write_str("MLDSA65"),
+            Self::Falcon512 => f.write_str("Falcon512"),
+            Self::FNDSA512 => f.write_str("FNDSA512"),
+            Self::SLHDSASHA2128F => f.write_str("SLHDSASHA2128F"),
         }
     }
 }

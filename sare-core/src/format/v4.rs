@@ -1,10 +1,10 @@
 use super::error::FormatError;
 use super::keys::{EncryptionPublicKeyFormat, FullChainPublicKeyFormat, SignaturePublicKeyFormat};
+use crate::format::wire::{Error, Field::*, Object};
 use crate::hybrid_kem::{
     DHAlgorithm, KEMAlgorithm, MLKEM768_PUBLIC_KEY_LEN, X25519_PUBLIC_KEY_LEN,
 };
 use crate::hybrid_sign::{ECAlgorithm, ED25519_PUBLIC_KEY_LEN, PQAlgorithm};
-use sare_format::{Error, Field::*, Object};
 
 impl PQAlgorithm {
     pub fn suite(self) -> u64 {

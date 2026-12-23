@@ -266,7 +266,9 @@ impl Encryptor {
             )?;
 
             for (frame, tag) in batch[..full_frames * AEAD_BUFFER_LEN]
-                .chunks_exact(AEAD_BUFFER_LEN)
+                .as_chunks::<AEAD_BUFFER_LEN>()
+                .0
+                .iter()
                 .zip(tags.iter())
             {
                 output.write_all(frame)?;
@@ -323,7 +325,12 @@ fn encrypt_frames(
         1
     };
     if thread_count == 1 {
-        for (index, frame) in batch.chunks_exact_mut(AEAD_BUFFER_LEN).enumerate() {
+        for (index, frame) in batch
+            .as_chunks_mut::<AEAD_BUFFER_LEN>()
+            .0
+            .iter_mut()
+            .enumerate()
+        {
             let frame_position = frame_position(first_position, index)?;
             tags[index] = stream::encrypt_next_detached(aead, nonce, frame_position, frame)?.into();
         }
@@ -335,7 +342,7 @@ fn encrypt_frames(
     let chunk_len = frames_per_thread * AEAD_BUFFER_LEN;
     let mut position = first_position;
 
-    let result = thread::scope(|scope| -> Result<(), EncryptionError> {
+    thread::scope(|scope| -> Result<(), EncryptionError> {
         let mut workers = Vec::new();
 
         for (chunk, tags) in batch
@@ -345,7 +352,12 @@ fn encrypt_frames(
             let chunk_frames = chunk.len() as u32 / AEAD_BUFFER_LEN as u32;
 
             workers.push(scope.spawn(move || -> Result<(), EncryptionError> {
-                for (index, frame) in chunk.chunks_exact_mut(AEAD_BUFFER_LEN).enumerate() {
+                for (index, frame) in chunk
+                    .as_chunks_mut::<AEAD_BUFFER_LEN>()
+                    .0
+                    .iter_mut()
+                    .enumerate()
+                {
                     let frame_position = frame_position(position, index)?;
                     tags[index] =
                         stream::encrypt_next_detached(aead, nonce, frame_position, frame)?.into();
@@ -364,9 +376,7 @@ fn encrypt_frames(
         }
 
         Ok(())
-    });
-
-    result
+    })
 }
 
 /// The STREAM position of frame `index` inside a batch that starts at
@@ -517,7 +527,7 @@ fn decrypt_frames(
     let plain_chunk_len = frames_per_thread * AEAD_BUFFER_LEN;
     let mut position = first_position;
 
-    let result = thread::scope(|scope| -> Result<(), EncryptionError> {
+    thread::scope(|scope| -> Result<(), EncryptionError> {
         let mut workers = Vec::new();
 
         for (encrypted_chunk, plain_chunk) in encrypted_batch
@@ -552,9 +562,7 @@ fn decrypt_frames(
         }
 
         Ok(())
-    });
-
-    result
+    })
 }
 
 /// Decrypt the frame at `index` inside the batches, the cipher text bytes of
@@ -604,7 +612,12 @@ mod tests {
         assert!(encrypt_frames(&aead, &nonce, first_position, &mut batch, &mut tags, 2).is_err());
 
         let mut encrypted_batch = vec![0u8; PARALLEL_MIN_FRAMES * FULL_FRAME_LEN];
-        for (index, frame) in encrypted_batch.chunks_exact_mut(FULL_FRAME_LEN).enumerate() {
+        for (index, frame) in encrypted_batch
+            .as_chunks_mut::<FULL_FRAME_LEN>()
+            .0
+            .iter_mut()
+            .enumerate()
+        {
             let (chunk, tag) = frame.split_at_mut(AEAD_BUFFER_LEN);
             let position = first_position + index as u32;
             tag.copy_from_slice(
