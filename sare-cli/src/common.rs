@@ -5,7 +5,6 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use chrono::DateTime;
 use colored::*;
 use rpassword;
 use sare_lib::{
@@ -13,6 +12,7 @@ use sare_lib::{
     keys::{MasterKey, SharedPublicKey},
 };
 use secrecy::{ExposeSecret, SecretString};
+use time::OffsetDateTime;
 
 use crate::{db::SareDB, error::SareCLIError};
 
@@ -268,11 +268,12 @@ pub fn human_readable_duration_to_timestamp(duration: &str) -> Result<Option<u64
 
 pub fn format_expiry_date(expiry_timestamp: Option<u64>) -> String {
     match expiry_timestamp {
-        Some(timestamp) => {
-            let datetime = DateTime::from_timestamp(timestamp as i64, 0)
-                .unwrap_or_else(|| DateTime::from_timestamp(0, 0).unwrap());
-            datetime.format("%Y-%m-%d").to_string()
-        }
+        Some(timestamp) => i64::try_from(timestamp)
+            .ok()
+            .and_then(|seconds| OffsetDateTime::from_unix_timestamp(seconds).ok())
+            .unwrap_or(OffsetDateTime::UNIX_EPOCH)
+            .date()
+            .to_string(),
         None => "Never".to_string(),
     }
 }
@@ -391,6 +392,13 @@ pub fn get_confirmed_input(prompt: &str) -> Result<String, SareCLIError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn expiry_dates_use_utc() {
+        assert_eq!(format_expiry_date(None), "Never");
+        assert_eq!(format_expiry_date(Some(86_399)), "1970-01-01");
+        assert_eq!(format_expiry_date(Some(86_400)), "1970-01-02");
+    }
 
     #[test]
     fn output_is_only_published_on_commit() {
