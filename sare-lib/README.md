@@ -1,29 +1,8 @@
 # SARE Lib
 
-![Crates.io Version](https://img.shields.io/crates/v/sare-lib)
-![Crates.io License](https://img.shields.io/crates/l/sare-lib)
-![Crates.io Size](https://img.shields.io/crates/size/sare-lib)
-![Crates.io Total Downloads](https://img.shields.io/crates/d/sare-lib)
+**I’m not a cryptographer. SARE is my personal, experimental project. It hasn’t had an independent security audit. Don’t use it for production security.**
 
-
-**SARE LIB IS IN BETA. IT IS QUICKLY EVOLVING AND NOT YET AUDITED FOR SECURITY. USE WITH CAUTION.**
-
-SARE Lib is the high-level library for building applications using the SARE cryptographic standard. It provides safe, modular, and user-friendly interfaces for encryption, decryption, signing, key management, and certificate handling, while relying on **sare-core** under the hood for low-level cryptography.
-
----
-
-## Core Principles
-
-- **Hybrid Security**: SARE Lib is secure against both classical and quantum attacks.
-    
-- **Modular Design**: Easily integrate new algorithms for encryption, signing, or key derivation.
-    
-- **Human Rights Focused**: Privacy and security are foundational rights. SARE empowers users to protect these rights online. Even when quantum-computers emerge.
-    
-
-> This is **not a roll-your-own-crypto project**. Only audited, standard, and proven algorithms are used for all encryption, signing, and key encapsulation operations.
-
----
+`sare-lib` provides a Rust API for file encryption, decryption, signing, signature verification, key management, and certificates. It uses [`sare-core`](../sare-core/README.md) for low-level cryptographic operations.
 
 ## Installation
 
@@ -50,7 +29,7 @@ cargo add sare-lib
 
 ### Security and compatibility
 
-- New encrypted files, signatures, and certificates use format version 2. Signatures include the full-chain public key so verification can bind the signing keys to the displayed fingerprint. Version 1 signatures and certificates without this binding are rejected, as are unsigned asymmetric files. Version 1 passphrase-encrypted files remain readable within the KDF resource limits.
+- Encrypted files use v2. New signatures and certificates use compact v3. Signatures include the full-chain public key so verification can bind the signing keys to the displayed fingerprint. Version 1 signatures and certificates without this binding are rejected, as are unsigned asymmetric files. Version 1 passphrase-encrypted files remain readable within the KDF resource limits.
 - A valid signature identifies a key, not a trusted person. Compare its fingerprint with one obtained through a trusted channel, or use `Signing::verify_with_public_keys` with a known issuer's signing keys.
 - High-level decryption stages plaintext in a private temporary file and writes to the supplied output only after complete authentication. Use a trusted local temporary directory with sufficient space; temporary plaintext is not encrypted or securely erased. An output I/O failure can still leave a partial copy. The low-level `sare-core` decryptor instead releases authenticated frames as it processes them.
 - A core encryptor is single-use: encryption consumes it to prevent accidental key/nonce reuse.
@@ -141,13 +120,15 @@ public key and 666-byte signature. Key derivation uses
 `SARE/FN-DSA-512/draft-0.4/keygen/v1`; signing uses raw mode over SARE's
 SHA3-256 digest with context `SARE/FN-DSA-512/draft-0.4/v1`.
 
-Select `ED25519_MLDSA65` for category 3. Use
-`HybridSignAlgorithm::from_string("ED25519_DILITHIUM3".into())` only for legacy
-compatibility. Existing Dilithium3 keys keep their original identities and can
-still sign and verify; they are not automatically converted.
+Select `ED25519_MLDSA65` for category 3. Parse algorithm names with
+`"ED25519_MLDSA65".parse::<HybridSignAlgorithm>()?`. Unknown names return an error.
 
-ML-DSA uses hedged signing with context `SARE/ML-DSA-65/v1`. Like the existing
-Dilithium path, SARE hashes the message plus full-chain fingerprint with SHA3-256
+For Ed25519 + SLH-DSA-SHA2-128f (FIPS 205), select `ED25519_SLHDSASHA2128F`.
+The SLH-DSA public key is 32 bytes and its signature is 17,088 bytes. SARE uses
+pure SLH-DSA over its digest with context `SARE/SLH-DSA-SHA2-128f/v1`.
+
+ML-DSA uses hedged signing with context `SARE/ML-DSA-65/v1`.
+SARE hashes the message plus full-chain fingerprint with SHA3-256
 before signing. This is pure ML-DSA over that digest, **not HashML-DSA**.
 RustCrypto `ml-dsa` 0.1.2 explicitly reports no independent audit; zeroization is
 enabled, but neither this integration nor SARE is audited or FIPS-certified.
@@ -158,7 +139,7 @@ now return `Result`. Propagate their errors with `?`.
 
 #### Optional Falcon-512
 
-Select `HybridSignAlgorithm::from_string("ED25519_FALCON512".into())` to use
+Select `"ED25519_FALCON512".parse::<HybridSignAlgorithm>()?` to use
 Ed25519 + original round-3 Falcon-512. Falcon-512
 targets NIST category **1**, versus ML-DSA-65's category **3**; its smaller
 signatures are a security-parameter tradeoff, not a security upgrade.
@@ -229,7 +210,7 @@ export any `validation_certificate` explicitly using `Certificate::export`.
 Use `SharedPublicKey::attach_validation_certificate` to check the subject and
 signature of a separately imported endorsement. Issuer trust and expiration
 must still be checked with `verify_with_issuer`. Existing fingerprints and
-legacy imports are preserved. New certificates use a compact, deduplicated v3
+legacy imports are preserved for supported algorithms. New certificates use a compact, deduplicated v3
 envelope. Attached and detached signatures use compact v3 `SARESIGN` files.
 Use `try_encode_with_magic_byte()` to write them and `decode_with_magic_byte()`
 to read both compact and legacy files. Encrypted files remain v2.
@@ -288,44 +269,16 @@ let recipient_key = SharedPublicKey::from_pem(std::fs::read_to_string("RECIPIENT
 println!("Recipient fingerprint: {:?}", recipient_key.fullchain_public_key.calculate_fingerprint());
 ```
 
-
-> For more detailed documentation on the underlying processes and formatting happening behind the scenes, please read our documentation book at [https://sareproject.github.io/docs](https://sareproject.github.io/docs)
-
----
-## Core Components
-
-- **Keys**: Generate master keys, export/import keys, derive subkeys for encryption/signing
-    
-- **Encryption & Decryption**: Symmetric (password-based) and asymmetric (recipient-based) encryption engines
-    
-- **Signing**: Hybrid post-quantum + classical signatures with attached or detached message support
-    
-- **Certificates**: Validation and revocation certificates
-    
-- **Modular Cryptography**: Easily extendable to new algorithms
-    
-
-SARE Lib is designed to make application development straightforward while letting **sare-core** handle the complexity of cryptography in the background.
-
----
+See the [SARE documentation](https://sareproject.github.io/docs) for file formats and usage.
 
 ## Security Notice
 
-SARE is built to use **audited and standard cryptographic algorithms** at the low-level encryption, signing, and encapsulation layers.
-
-However, SARE itself still needs to be audited to be considered secure. Please use it at your own risk and do not use it for critical use cases.
-
-If you've found security vulnerabilities, please follow our security policy for reporting. Do not report them in the GitHub issues or announce them publicly until we have released a fix for the issue: [https://github.com/SareProject/sare/security/policy](https://github.com/SareProject/sare/security/policy)
-
----
+Report vulnerabilities privately through the [security policy](https://github.com/SareProject/sare/security/policy).
 
 ## Support
 
-If you want to help SARE grow, the best way is financially. Please check out our donation page: [https://sareproject.github.io/docs/support](https://sareproject.github.io/docs/support)
+[Donation page](https://sareproject.github.io/docs/support)
 
-But a share on social media, a star on our GitHub repo, or even a simple supporting message is enough motivation for us to keep going.
-
----
 ## License
 
-SARE Lib is released under a combination of the [MIT License](/LICENSE-MIT) and the [Apache License](/LICENSE-APACHE).
+SARE Lib is released under a combination of the [MIT License](../LICENSE-MIT) and the [Apache License](../LICENSE-APACHE).

@@ -20,12 +20,49 @@ fn generate_masterkey() -> MasterKey {
     )
 }
 
+#[test]
+fn default_v4_password_key_matches_argon2id_reference() {
+    use sare_core::kdf::PKDF;
+    use sare_lib::keys::{PKDFMetadataFormat, RECOMMENDED_PKDF_PARAMS};
+    use secrecy::ExposeSecret;
+    let metadata = PKDFMetadataFormat {
+        pkdf_algorithm: RECOMMENDED_PKDF_PARAMS,
+        pkdf_salt: (0..16).collect(),
+    };
+    let decoded = PKDFMetadataFormat::decode(&metadata.encode().unwrap()).unwrap();
+    let password = SecretBox::new(b"sare test password".to_vec().into());
+    let key = PKDF::new(&password, decoded.pkdf_salt, decoded.pkdf_algorithm)
+        .derive_key(32)
+        .unwrap();
+    assert_eq!(
+        key.expose_secret(),
+        &[
+            249, 198, 249, 164, 158, 177, 134, 129, 134, 118, 123, 214, 90, 169, 147, 78, 27, 119,
+            92, 30, 43, 128, 139, 184, 254, 17, 13, 62, 26, 48, 63, 201
+        ]
+    );
+}
+
+#[test]
+fn bounded_import_stops_before_reading_the_entire_stream() {
+    let mut input = Cursor::new(vec![0; sare_lib::MAX_IMPORT_BYTES * 2]);
+    assert!(sare_lib::read_object(&mut input).is_err());
+    assert_eq!(input.position(), sare_lib::MAX_IMPORT_BYTES as u64 + 1);
+}
+
+#[test]
+fn duplicate_public_keys_are_rejected() {
+    let key = shared_public_key(&generate_masterkey());
+    let mut bytes = Vec::new();
+    key.export_armored(&mut bytes).unwrap();
+    key.export_armored(&mut bytes).unwrap();
+    assert!(SharedPublicKey::import(&bytes).is_err());
+}
+
 fn shared_public_key(masterkey: &MasterKey) -> SharedPublicKey {
     let mut buffer = Cursor::new(Vec::new());
     masterkey.export_public(&mut buffer).unwrap();
-    let pem = String::from_utf8(buffer.into_inner()).unwrap();
-
-    SharedPublicKey::from_pem(pem).unwrap()
+    SharedPublicKey::import(buffer.get_ref()).unwrap()
 }
 
 /// SARE-01 and SARE-02: a file encrypted for a recipient must decrypt
@@ -65,7 +102,15 @@ fn asymmetric_roundtrip() {
 }
 
 #[test]
-fn kem_selection_defaults_to_mlkem_and_retains_legacy_kyber() {
+fn unsupported_algorithms_do_not_fall_back_to_defaults() {
+    assert!("X25519_KYBER768".parse::<HybridKEMAlgorithm>().is_err());
+    for name in ["ED25519_DILITHIUM3", "ED25519_SHRINCS"] {
+        assert!(name.parse::<HybridSignAlgorithm>().is_err());
+    }
+}
+
+#[test]
+fn kem_selection_defaults_to_mlkem() {
     use sare_lib::keys::KEMAlgorithm;
 
     assert_eq!(
@@ -73,65 +118,55 @@ fn kem_selection_defaults_to_mlkem_and_retains_legacy_kyber() {
         KEMAlgorithm::MLKEM768
     );
     assert_eq!(
-        HybridKEMAlgorithm::from_string("x25519_mlkem768".into()).kem_algorithm,
+        "x25519_mlkem768"
+            .parse::<HybridKEMAlgorithm>()
+            .unwrap()
+            .kem_algorithm,
         KEMAlgorithm::MLKEM768
-    );
-    assert_eq!(
-        HybridKEMAlgorithm::from_string("X25519_KYBER768".into()).kem_algorithm,
-        KEMAlgorithm::Kyber768
     );
 }
 
 #[test]
-fn mlkem_and_legacy_kyber_keys_survive_export_and_mixed_recipient_roundtrips() {
+fn mlkem_keys_survive_export_and_recipient_roundtrip() {
     use sare_lib::keys::KEMAlgorithm;
 
-    for sender_algorithm in ["X25519_MLKEM768", "X25519_KYBER768"] {
-        for recipient_algorithm in ["X25519_MLKEM768", "X25519_KYBER768"] {
-            let sender = MasterKey::generate(
-                HybridKEMAlgorithm::from_string(sender_algorithm.into()),
-                HybridSignAlgorithm::default(),
-            );
-            let recipient = MasterKey::generate(
-                HybridKEMAlgorithm::from_string(recipient_algorithm.into()),
-                HybridSignAlgorithm::default(),
-            );
-            let expected_algorithm = if recipient_algorithm == "X25519_KYBER768" {
-                KEMAlgorithm::Kyber768
-            } else {
-                KEMAlgorithm::MLKEM768
-            };
-            let mut exported = Vec::new();
-            recipient.export(None, &mut exported).unwrap();
-            let decoded = MasterKey::decode_pem(Cursor::new(exported)).unwrap();
-            assert_eq!(decoded.kem_algorithm, expected_algorithm);
-            let imported = MasterKey::import(decoded, None).unwrap();
-            assert_eq!(
-                recipient.get_fullchain_public_fingerprint(),
-                imported.get_fullchain_public_fingerprint()
-            );
-            assert_eq!(
-                imported.get_encryption_public_key().kem_algorithm,
-                expected_algorithm
-            );
+    let sender = MasterKey::generate(
+        HybridKEMAlgorithm::default(),
+        HybridSignAlgorithm::default(),
+    );
+    let recipient = MasterKey::generate(
+        HybridKEMAlgorithm::default(),
+        HybridSignAlgorithm::default(),
+    );
+    let mut exported = Vec::new();
+    recipient.export(None, &mut exported).unwrap();
+    let decoded = MasterKey::decode_pem(Cursor::new(exported)).unwrap();
+    assert_eq!(decoded.kem_algorithm, KEMAlgorithm::MLKEM768);
+    let imported = MasterKey::import(decoded, None).unwrap();
+    assert_eq!(
+        recipient.get_fullchain_public_fingerprint(),
+        imported.get_fullchain_public_fingerprint()
+    );
+    assert_eq!(
+        imported.get_encryption_public_key().kem_algorithm,
+        KEMAlgorithm::MLKEM768
+    );
 
-            let plaintext = b"mixed-generation recipient contents";
-            let mut encrypted = Vec::new();
-            Encryptor::new(sender)
-                .encrypt_with_recipient(
-                    Cursor::new(&plaintext[..]),
-                    &mut encrypted,
-                    &shared_public_key(&recipient),
-                    sare_lib::keys::EncryptionAlgorithm::XCHACHA20POLY1305,
-                )
-                .unwrap();
-            let mut output = Vec::new();
-            Decryptor::new(imported)
-                .decrypt_with_recipient(Cursor::new(encrypted), &mut output)
-                .unwrap();
-            assert_eq!(output, plaintext);
-        }
-    }
+    let plaintext = b"recipient contents";
+    let mut encrypted = Vec::new();
+    Encryptor::new(sender)
+        .encrypt_with_recipient(
+            Cursor::new(&plaintext[..]),
+            &mut encrypted,
+            &shared_public_key(&recipient),
+            sare_lib::keys::EncryptionAlgorithm::XCHACHA20POLY1305,
+        )
+        .unwrap();
+    let mut output = Vec::new();
+    Decryptor::new(imported)
+        .decrypt_with_recipient(Cursor::new(encrypted), &mut output)
+        .unwrap();
+    assert_eq!(output, plaintext);
 }
 
 #[test]
@@ -142,11 +177,11 @@ fn signature_selection_defaults_to_fndsa_and_retains_previous_algorithms() {
         (None, PQAlgorithm::FNDSA512),
         (Some("ed25519_fndsa512"), PQAlgorithm::FNDSA512),
         (Some("ed25519_mldsa65"), PQAlgorithm::MLDSA65),
-        (Some("ED25519_DILITHIUM3"), PQAlgorithm::Dilithium3),
+        (Some("ED25519_SLHDSASHA2128F"), PQAlgorithm::SLHDSASHA2128F),
         (Some("ed25519_falcon512"), PQAlgorithm::Falcon512),
     ] {
         let algorithm = name
-            .map(|name| HybridSignAlgorithm::from_string(name.into()))
+            .map(|name| name.parse::<HybridSignAlgorithm>().unwrap())
             .unwrap_or_default();
         let masterkey = MasterKey::generate(HybridKEMAlgorithm::default(), algorithm);
         assert_eq!(masterkey.get_signing_public_key().pq_algorithm, expected);
@@ -154,74 +189,69 @@ fn signature_selection_defaults_to_fndsa_and_retains_previous_algorithms() {
 }
 
 #[test]
-fn new_and_legacy_signing_keys_preserve_identity_and_verify_signatures() {
+fn signing_keys_preserve_identity_and_verify_signatures() {
     use sare_lib::{keys::PQAlgorithm, signing::Signing};
 
     for (name, expected) in [
         ("ED25519_MLDSA65", PQAlgorithm::MLDSA65),
         ("ED25519_FNDSA512", PQAlgorithm::FNDSA512),
-        ("ED25519_SHRINCS", PQAlgorithm::SHRINCS),
-        ("ED25519_DILITHIUM3", PQAlgorithm::Dilithium3),
+        ("ED25519_SLHDSASHA2128F", PQAlgorithm::SLHDSASHA2128F),
         ("ED25519_FALCON512", PQAlgorithm::Falcon512),
     ] {
-        for kem in ["X25519_MLKEM768", "X25519_KYBER768"] {
-            let original = MasterKey::generate(
-                HybridKEMAlgorithm::from_string(kem.into()),
-                HybridSignAlgorithm::from_string(name.into()),
-            );
-            let mut exported = Vec::new();
-            original.export(None, &mut exported).unwrap();
-            let decoded = MasterKey::decode_pem(Cursor::new(exported)).unwrap();
-            assert_eq!(decoded.pq_algorithm, expected);
-            let imported = MasterKey::import(decoded, None).unwrap();
-            assert_eq!(
-                original.get_fullchain_public_fingerprint(),
-                imported.get_fullchain_public_fingerprint()
-            );
-            assert_eq!(
-                shared_public_key(&imported)
-                    .fullchain_public_key
-                    .signature_public_key
-                    .pq_algorithm,
-                expected
-            );
-            let issuer_public = imported.get_signing_public_key();
-            let signer = Signing::new(imported);
-            let message = b"signature compatibility";
-            let detached = signer.sign_detached(message).unwrap();
-            assert_eq!(
-                detached
-                    .signature
-                    .signature_metadata
-                    .as_ref()
-                    .unwrap()
-                    .pq_algorithm,
-                expected
-            );
-            let encoded = detached.encode_with_magic_byte();
-            let decoded =
-                sare_lib::format::signature::SignatureHeaderFormat::decode_with_magic_byte(
-                    &encoded,
-                )
-                .unwrap();
-            assert!(Signing::verify_with_public_keys(&decoded, message, &issuer_public).unwrap());
-            assert!(!Signing::verify_detached(&decoded, b"changed message").unwrap());
-            let attached = signer.sign_attached(message).unwrap();
-            assert!(Signing::verify_attached(&attached).unwrap());
-
-            let mut relabeled = detached;
-            relabeled
+        let original = MasterKey::generate(
+            HybridKEMAlgorithm::default(),
+            name.parse::<HybridSignAlgorithm>().unwrap(),
+        );
+        let mut exported = Vec::new();
+        original.export(None, &mut exported).unwrap();
+        let decoded = MasterKey::decode_pem(Cursor::new(exported)).unwrap();
+        assert_eq!(decoded.pq_algorithm, expected);
+        let imported = MasterKey::import(decoded, None).unwrap();
+        assert_eq!(
+            original.get_fullchain_public_fingerprint(),
+            imported.get_fullchain_public_fingerprint()
+        );
+        assert_eq!(
+            shared_public_key(&imported)
+                .fullchain_public_key
+                .signature_public_key
+                .pq_algorithm,
+            expected
+        );
+        let issuer_public = imported.get_signing_public_key();
+        let signer = Signing::new(imported);
+        let message = b"signature compatibility";
+        let detached = signer.sign_detached(message).unwrap();
+        assert_eq!(
+            detached
                 .signature
                 .signature_metadata
-                .as_mut()
+                .as_ref()
                 .unwrap()
-                .pq_algorithm = if expected == PQAlgorithm::MLDSA65 {
-                PQAlgorithm::Dilithium3
-            } else {
-                PQAlgorithm::MLDSA65
-            };
-            assert!(!Signing::verify_detached(&relabeled, message).unwrap());
-        }
+                .pq_algorithm,
+            expected
+        );
+        let encoded = detached.encode_with_magic_byte();
+        let decoded =
+            sare_lib::format::signature::SignatureHeaderFormat::decode_with_magic_byte(&encoded)
+                .unwrap();
+        assert!(Signing::verify_with_public_keys(&decoded, message, &issuer_public).unwrap());
+        assert!(!Signing::verify_detached(&decoded, b"changed message").unwrap());
+        let attached = signer.sign_attached(message).unwrap();
+        assert!(Signing::verify_attached(&attached).unwrap());
+
+        let mut relabeled = detached;
+        relabeled
+            .signature
+            .signature_metadata
+            .as_mut()
+            .unwrap()
+            .pq_algorithm = if expected == PQAlgorithm::MLDSA65 {
+            PQAlgorithm::SLHDSASHA2128F
+        } else {
+            PQAlgorithm::MLDSA65
+        };
+        assert!(!Signing::verify_detached(&relabeled, message).unwrap());
     }
 }
 
@@ -233,15 +263,13 @@ fn all_signers_support_certificates_and_encrypted_files() {
     for signing in [
         "ED25519_FNDSA512",
         "ED25519_MLDSA65",
-        "ED25519_DILITHIUM3",
+        "ED25519_SLHDSASHA2128F",
         "ED25519_FALCON512",
     ] {
-        for kem in ["X25519_MLKEM768", "X25519_KYBER768"] {
-            keys.push(MasterKey::generate(
-                HybridKEMAlgorithm::from_string(kem.into()),
-                HybridSignAlgorithm::from_string(signing.into()),
-            ));
-        }
+        keys.push(MasterKey::generate(
+            HybridKEMAlgorithm::default(),
+            signing.parse::<HybridSignAlgorithm>().unwrap(),
+        ));
     }
     let issuer = Issuer::new("Issuer".into(), "issuer@example.com".into());
     for sender in &keys {
@@ -407,8 +435,11 @@ fn tampered_signature_fails_decryption() {
 
     let mut tampered = encrypted.into_inner();
 
-    // Flip a byte inside the signature BSON in the header
-    let header_len = u64::from_le_bytes(tampered[9..17].try_into().unwrap()) as usize + 9 + 8 - 1;
+    let header_len =
+        sare_lib::format::header::HeaderFormat::separate_header(&mut Cursor::new(&tampered))
+            .unwrap()
+            .len()
+            - 1;
     tampered[header_len] ^= 0xff;
 
     let mut decrypted = Cursor::new(Vec::new());
@@ -442,14 +473,18 @@ fn tampered_header_fails_decryption() {
 
     let mut tampered = encrypted.into_inner();
 
-    // Modify the kdf salt inside the header BSON, the signature no longer matches
-    let kdf_salt_index = tampered
-        .windows(8)
-        .position(|window| window == b"kdf_salt")
-        .expect("header must contain the kdf salt field");
-
-    let bson_value_index = kdf_salt_index + 8 + 1;
-    tampered[bson_value_index] ^= 0xff;
+    let bytes =
+        sare_lib::format::header::HeaderFormat::separate_header(&mut Cursor::new(&tampered))
+            .unwrap();
+    let mut header = sare_lib::format::header::HeaderFormat::decode(&bytes).unwrap();
+    header
+        .metadata
+        .encryption_metadata
+        .kem_metadata
+        .as_mut()
+        .unwrap()
+        .kdf_salt[0] ^= 1;
+    tampered[..bytes.len()].copy_from_slice(&header.encode().unwrap());
 
     let mut decrypted = Cursor::new(Vec::new());
     let result =
@@ -478,7 +513,6 @@ fn corrupted_header_is_an_error() {
 
     let mut corrupted = encrypted.into_inner();
 
-    // Corrupt a byte inside the BSON metadata
     corrupted[30] ^= 0xff;
 
     let mut decrypted = Cursor::new(Vec::new());
@@ -526,34 +560,11 @@ fn exaggerated_kdf_parameters_are_rejected() {
 
     let mut amplified = encrypted.into_inner();
 
-    // Overwrite the scrypt parameters in the header with p = 300000,
-    // the encoded tuple is 10 bytes of little endian scalars at the end of the pkdf blob
-    let scrypt_index = amplified
-        .windows(6)
-        .position(|window| window == b"Scrypt")
-        .expect("header must contain the scrypt algorithm");
-
-    // BSON: 0x00 log_n, 0x10 r (i32), 0x10 p (i32)
-    let params_index = scrypt_index + 6 + 1;
-    let (log_n, r, p) = (
-        amplified[params_index],
-        i32::from_le_bytes(
-            amplified[params_index + 1..params_index + 5]
-                .try_into()
-                .unwrap(),
-        ),
-        i32::from_le_bytes(
-            amplified[params_index + 5..params_index + 9]
-                .try_into()
-                .unwrap(),
-        ),
-    );
-
-    // Keep the recommended log_n and r, blow up p
-    amplified[params_index] = log_n;
-    amplified[params_index + 1..params_index + 5].copy_from_slice(&r.to_le_bytes());
-    amplified[params_index + 5..params_index + 9].copy_from_slice(&300_000i32.to_le_bytes());
-    let _ = p;
+    let header =
+        sare_lib::format::header::HeaderFormat::separate_header(&mut Cursor::new(&amplified))
+            .unwrap();
+    assert_eq!(&header[header.len() - 2..], &[5, 1]);
+    amplified[header.len() - 1] = 17;
 
     let mut decrypted = Cursor::new(Vec::new());
     let result = Decryptor::decrypt_with_passphrase(
@@ -620,17 +631,15 @@ fn mallorys_self_signed_certificate_does_not_verify() {
 /// SARE-09: export_encryption_public must export the encryption key
 #[test]
 fn export_encryption_public_exports_the_encryption_key() {
-    use sare_lib::keys::EncodablePublic;
-
     let masterkey = generate_masterkey();
 
     let mut exported = Cursor::new(Vec::new());
     masterkey.export_encryption_public(&mut exported).unwrap();
-    let exported_pem = String::from_utf8(exported.into_inner()).unwrap();
-
-    let expected_pem = masterkey.get_encryption_public_key().encode_pem();
-
-    assert_eq!(expected_pem, exported_pem);
+    let decoded = sare_lib::keys::EncryptionPublicKeyFormat::decode(exported.get_ref()).unwrap();
+    assert_eq!(
+        decoded.kem_public_key,
+        masterkey.get_encryption_public_key().kem_public_key
+    );
 }
 
 /// The master key must survive a full export/import roundtrip
@@ -718,6 +727,7 @@ fn known_issuer_verification_checks_version_and_identity() {
     assert!(Signing::verify_with_public_keys(&signature, b"message", &public_key).is_err());
 }
 
+#[cfg(feature = "legacy-bson")]
 #[test]
 fn malformed_public_keys_and_signatures_return_errors() {
     use sare_lib::{
@@ -758,18 +768,30 @@ fn overflowing_inner_header_lengths_return_errors() {
     let mut reader = Cursor::new(encrypted);
     let header = HeaderFormat::separate_header(&mut reader).unwrap();
 
-    for length in [u64::MAX, u64::MAX - 20, 4 * 1024 * 1024] {
+    for length in [0u32, 65537, u32::MAX] {
         let mut malformed = header.clone();
-        malformed[21..29].copy_from_slice(&length.to_le_bytes());
+        malformed[8..12].copy_from_slice(&length.to_le_bytes());
+        assert!(HeaderFormat::separate_header(&mut Cursor::new(&malformed)).is_err());
         assert!(HeaderFormat::decode(&malformed).is_err());
-        assert!(HeaderFormat::rebuild_unsigned_header(&malformed).is_err());
     }
+    #[cfg(feature = "legacy-bson")]
+    {
+        let mut legacy = HeaderFormat::decode(&header).unwrap();
+        legacy.version = 2;
+        let header = legacy.encode().unwrap();
+        for length in [u64::MAX, u64::MAX - 20, 4 * 1024 * 1024] {
+            let mut malformed = header.clone();
+            malformed[21..29].copy_from_slice(&length.to_le_bytes());
+            assert!(HeaderFormat::decode(&malformed).is_err());
+            assert!(HeaderFormat::rebuild_unsigned_header(&malformed).is_err());
+        }
 
-    let decoded = HeaderFormat::decode(&header).unwrap();
-    let signature_offset = 29 + decoded.metadata.encode().len();
-    let mut malformed = header;
-    malformed[signature_offset..signature_offset + 8].copy_from_slice(&u64::MAX.to_le_bytes());
-    assert!(HeaderFormat::decode(&malformed).is_err());
+        let decoded = HeaderFormat::decode(&header).unwrap();
+        let signature_offset = 29 + decoded.metadata.encode().len();
+        let mut malformed = header;
+        malformed[signature_offset..signature_offset + 8].copy_from_slice(&u64::MAX.to_le_bytes());
+        assert!(HeaderFormat::decode(&malformed).is_err());
+    }
 }
 
 #[test]
@@ -798,7 +820,7 @@ fn asymmetric_authentication_failure_never_writes_plaintext() {
         } else {
             header.signature.as_mut().unwrap().ec_signature[0] ^= 1;
         }
-        let mut modified = header.encode();
+        let mut modified = header.encode().unwrap();
         modified.extend_from_slice(payload);
         let mut output = b"existing data".to_vec();
         let result = Decryptor::new(recipient.clone())
@@ -877,16 +899,30 @@ fn masterkey_import_requires_a_passphrase_and_valid_seed_length() {
         if seed_length == 128 {
             // The missing-passphrase path must reject the encrypted seed,
             // not silently derive a new identity from its ciphertext
-            let mut duplicate = Vec::new();
-            use sare_lib::keys::EncodableSecret;
-            use secrecy::ExposeSecret;
-            duplicate.extend_from_slice(decoded.encode_pem().expose_secret().as_bytes());
-            assert!(
-                MasterKey::import(MasterKey::decode_pem(Cursor::new(duplicate)).unwrap(), None)
-                    .is_err()
-            );
-        }
 
+            use secrecy::ExposeSecret;
+            let armored = decoded.encode_armored().unwrap();
+            let imported = MasterKey::decode_pem(armored.expose_secret().as_bytes()).unwrap();
+            let key = MasterKey::import(
+                imported,
+                Some(SecretBox::new(b"passphrase".to_vec().into())),
+            )
+            .unwrap();
+            assert_eq!(
+                key.get_fullchain_public_fingerprint(),
+                masterkey.get_fullchain_public_fingerprint()
+            );
+            #[cfg(feature = "legacy-bson")]
+            {
+                use sare_lib::keys::EncodableSecret;
+                let mut duplicate = Vec::new();
+                duplicate.extend_from_slice(decoded.encode_pem().expose_secret().as_bytes());
+                assert!(
+                    MasterKey::import(MasterKey::decode_pem(Cursor::new(duplicate)).unwrap(), None)
+                        .is_err()
+                );
+            }
+        }
         let result =
             MasterKey::import(decoded, Some(SecretBox::new(b"passphrase".to_vec().into())));
         if seed_length == 128 {
@@ -952,24 +988,40 @@ fn validation_certificate_verifies_with_its_known_issuer() {
 }
 
 #[test]
+#[cfg(feature = "legacy-bson")]
 fn version_one_symmetric_files_remain_readable() {
-    use sare_lib::format::header::HeaderFormat;
+    use sare_core::kdf::PKDF;
+    use sare_lib::format::header::{HeaderFormat, HeaderMetadataFormat};
+    use sare_lib::keys::{EncryptionAlgorithm, EncryptionMetadataFormat, PKDFMetadataFormat};
 
     let passphrase = SecretBox::new(b"passphrase".to_vec().into());
-    let pkdf = Encryptor::get_pkdf(&passphrase, TEST_PKDF_PARAMS, 1);
-    let mut encrypted = Vec::new();
-    Encryptor::encrypt_with_passphrase(
-        &b"legacy contents"[..],
-        &mut encrypted,
-        pkdf,
-        sare_lib::keys::EncryptionAlgorithm::XCHACHA20POLY1305,
-    )
-    .unwrap();
-    let header_bytes = HeaderFormat::separate_header(&mut Cursor::new(&encrypted)).unwrap();
-    let mut header = HeaderFormat::decode(&header_bytes).unwrap();
-    header.version = 1;
-    let mut legacy = header.encode();
-    legacy.extend_from_slice(&encrypted[header_bytes.len()..]);
+    let salt = vec![42; 8];
+    let key = PKDF::new(&passphrase, salt.clone(), TEST_PKDF_PARAMS)
+        .derive_key(32)
+        .unwrap();
+    let algorithm = EncryptionAlgorithm::XCHACHA20POLY1305;
+    let encryptor = sare_core::encryption::Encryptor::new(key, algorithm);
+    let header = HeaderFormat {
+        version: 1,
+        signature: None,
+        metadata: HeaderMetadataFormat {
+            comment: None,
+            signature_metadata: None,
+            encryption_metadata: EncryptionMetadataFormat {
+                encryption_algorithm: algorithm,
+                nonce: Some(encryptor.nonce.clone()),
+                kem_metadata: None,
+                pkdf_metadata: Some(PKDFMetadataFormat {
+                    pkdf_salt: salt,
+                    pkdf_algorithm: TEST_PKDF_PARAMS,
+                }),
+            },
+        },
+    };
+    let mut legacy = header.encode().unwrap();
+    encryptor
+        .encrypt(&b"legacy contents"[..], &mut legacy)
+        .unwrap();
     let mut output = Vec::new();
     Decryptor::decrypt_with_passphrase(
         SecretBox::new(b"passphrase".to_vec().into()),

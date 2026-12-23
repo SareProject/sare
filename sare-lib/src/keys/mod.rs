@@ -10,11 +10,11 @@ use sare_core::kdf::{KDF, PKDF};
 use sare_core::pem;
 pub use sare_core::seed::Seed;
 use secrecy::{ExposeSecret, SecretBox, SecretString};
-use std::io::{BufReader, Read, Write};
+use std::io::{Read, Write};
 
 use crate::SareError;
 
-pub const RECOMMENDED_PKDF_PARAMS: PKDFAlgorithm = PKDFAlgorithm::Scrypt(17, 8, 12);
+pub const RECOMMENDED_PKDF_PARAMS: PKDFAlgorithm = PKDFAlgorithm::Argon2id(65536, 3, 4);
 
 #[derive(Clone, Copy)]
 pub struct HybridSignAlgorithm {
@@ -31,13 +31,14 @@ impl Default for HybridSignAlgorithm {
     }
 }
 
-impl HybridSignAlgorithm {
-    pub fn from_string(algo: String) -> Self {
-        match algo.to_ascii_uppercase().as_str() {
+impl std::str::FromStr for HybridSignAlgorithm {
+    type Err = &'static str;
+    fn from_str(algo: &str) -> Result<Self, Self::Err> {
+        Ok(match algo.to_ascii_uppercase().as_str() {
             "ED25519_FNDSA512" => HybridSignAlgorithm::default(),
-            "ED25519_SHRINCS" => HybridSignAlgorithm {
+            "ED25519_SLHDSASHA2128F" => HybridSignAlgorithm {
                 ec_algorithm: ECAlgorithm::Ed25519,
-                pq_algorithm: PQAlgorithm::SHRINCS,
+                pq_algorithm: PQAlgorithm::SLHDSASHA2128F,
             },
             "ED25519_MLDSA65" => HybridSignAlgorithm {
                 ec_algorithm: ECAlgorithm::Ed25519,
@@ -47,12 +48,8 @@ impl HybridSignAlgorithm {
                 ec_algorithm: ECAlgorithm::Ed25519,
                 pq_algorithm: PQAlgorithm::Falcon512,
             },
-            "ED25519_DILITHIUM3" => HybridSignAlgorithm {
-                ec_algorithm: ECAlgorithm::Ed25519,
-                pq_algorithm: PQAlgorithm::Dilithium3,
-            },
-            _ => HybridSignAlgorithm::default(),
-        }
+            _ => return Err("Unsupported signing algorithm"),
+        })
     }
 }
 
@@ -71,16 +68,13 @@ impl Default for HybridKEMAlgorithm {
     }
 }
 
-impl HybridKEMAlgorithm {
-    pub fn from_string(algo: String) -> Self {
-        match algo.to_ascii_uppercase().as_str() {
+impl std::str::FromStr for HybridKEMAlgorithm {
+    type Err = &'static str;
+    fn from_str(algo: &str) -> Result<Self, Self::Err> {
+        Ok(match algo.to_ascii_uppercase().as_str() {
             "X25519_MLKEM768" => HybridKEMAlgorithm::default(),
-            "X25519_KYBER768" => HybridKEMAlgorithm {
-                dh_algorithm: DHAlgorithm::X25519,
-                kem_algorithm: KEMAlgorithm::Kyber768,
-            },
-            _ => HybridKEMAlgorithm::default(),
-        }
+            _ => return Err("Unsupported KEM algorithm"),
+        })
     }
 }
 
@@ -128,11 +122,10 @@ impl MasterKey {
                     pkdf_algorithm: RECOMMENDED_PKDF_PARAMS,
                 };
 
-                // NOTE: Because length is exactly 32bytes and parsable into [u8; 32] KeyWrap won't return an error
-                let derived_key = pkdf.derive_key(32).unwrap();
-                let keywrap = KeyWrap::new(derived_key).unwrap();
+                let derived_key = pkdf.derive_key(32)?;
+                let keywrap = KeyWrap::new(derived_key)?;
 
-                let encrypted_seed = keywrap.wrap(self.master_seed.get_raw_seed()).unwrap();
+                let encrypted_seed = keywrap.wrap(self.master_seed.get_raw_seed())?;
 
                 let encryption_metadata = EncryptionMetadataFormat {
                     kem_metadata: None,
@@ -151,7 +144,12 @@ impl MasterKey {
                     encryption_metadata: Some(encryption_metadata),
                 };
 
-                output.write_all(secret_key_format.encode_pem().expose_secret().as_bytes())?;
+                output.write_all(
+                    secret_key_format
+                        .encode_armored()?
+                        .expose_secret()
+                        .as_bytes(),
+                )?;
             }
             None => {
                 // TODO: impl `From` in sare_core::format::keys
@@ -164,7 +162,12 @@ impl MasterKey {
                     encryption_metadata: None,
                 };
 
-                output.write_all(secret_key_format.encode_pem().expose_secret().as_bytes())?;
+                output.write_all(
+                    secret_key_format
+                        .encode_armored()?
+                        .expose_secret()
+                        .as_bytes(),
+                )?;
             }
         }
 
@@ -176,10 +179,8 @@ impl MasterKey {
     }
 
     pub fn decode_pem<R: Read>(serialized_master_key: R) -> Result<SecretKeyFormat, SareError> {
-        let mut reader = BufReader::new(serialized_master_key);
-
-        let mut string_buf = String::new();
-        reader.read_to_string(&mut string_buf)?;
+        let string_buf = String::from_utf8(crate::read_object(serialized_master_key)?)
+            .map_err(|_| SareError::Unexpected("Invalid master key armor".into()))?;
         Ok(SecretKeyFormat::decode_pem(SecretString::from(string_buf))?)
     }
 
@@ -298,14 +299,14 @@ impl MasterKey {
     pub fn export_signature_public<W: Write>(&self, mut output: W) -> Result<(), SareError> {
         let signature_public_key = self.get_signing_public_key();
 
-        output.write_all(signature_public_key.encode_pem().as_bytes())?;
+        output.write_all(&signature_public_key.encode()?)?;
         Ok(())
     }
 
     pub fn export_encryption_public<W: Write>(&self, mut output: W) -> Result<(), SareError> {
         let encryption_public_key = self.get_encryption_public_key();
 
-        output.write_all(encryption_public_key.encode_pem().as_bytes())?;
+        output.write_all(&encryption_public_key.encode()?)?;
         Ok(())
     }
 
@@ -322,7 +323,7 @@ impl MasterKey {
     pub fn export_public<W: Write>(&self, mut output: W) -> Result<[u8; 32], SareError> {
         let fullchain_public_key = self.get_fullchain_public_key();
 
-        output.write_all(fullchain_public_key.encode_pem().as_bytes())?;
+        output.write_all(&fullchain_public_key.encode()?)?;
         Ok(fullchain_public_key.calculate_fingerprint())
     }
 
@@ -353,8 +354,37 @@ impl SharedPublicKey {
         }
     }
 
+    pub fn import(data: &[u8]) -> Result<Self, SareError> {
+        if data.len() > crate::MAX_IMPORT_BYTES {
+            return Err(SareError::Unexpected(
+                "Public key exceeds import limit".into(),
+            ));
+        }
+        if sare_core::format::wire::has_prefix(data) {
+            return Ok(Self::new(FullChainPublicKeyFormat::decode(data)?, None));
+        }
+        Self::from_pem(
+            std::str::from_utf8(data)
+                .map_err(|e| SareError::Unexpected(e.to_string()))?
+                .to_owned(),
+        )
+    }
+
+    pub fn export_armored<W: Write>(&self, mut output: W) -> Result<(), SareError> {
+        let block = pem::Pem::new(
+            FULLCHAIN_PUBLIC_KEY_PEM_TAG,
+            self.fullchain_public_key.encode()?,
+        );
+        output.write_all(pem::encode(&block).as_bytes())?;
+        Ok(())
+    }
+
     pub fn from_pem(pem_data: String) -> Result<Self, SareError> {
-        // Parse all PEM blocks at once
+        if pem_data.len() > crate::MAX_IMPORT_BYTES {
+            return Err(SareError::Unexpected(
+                "Public key exceeds import limit".into(),
+            ));
+        }
         let all_pems =
             pem::parse_many(&pem_data).map_err(|e| SareError::Unexpected(e.to_string()))?;
 
@@ -363,14 +393,33 @@ impl SharedPublicKey {
 
         for block in all_pems {
             match block.tag() {
-                sare_core::format::keys::FULLCHAIN_PUBLIC_KEY_PEM_TAG => {
+                FULLCHAIN_PUBLIC_KEY_PEM_TAG if fullchain_public_key.is_none() => {
                     fullchain_public_key =
-                        Some(FullChainPublicKeyFormat::decode_bson(block.contents())?);
+                        Some(if sare_core::format::wire::has_prefix(block.contents()) {
+                            FullChainPublicKeyFormat::decode(block.contents())?
+                        } else {
+                            #[cfg(feature = "legacy-bson")]
+                            {
+                                FullChainPublicKeyFormat::decode_bson(block.contents())?
+                            }
+                            #[cfg(not(feature = "legacy-bson"))]
+                            {
+                                return Err(SareError::Unexpected(
+                                    "Unsupported public key format".into(),
+                                ));
+                            }
+                        });
                 }
-                sare_core::format::certificate::VALIDATION_PEM_TAG => {
-                    validation_certificate = Some(Certificate::decode_bson(block.contents())?)
+                sare_core::format::certificate::VALIDATION_PEM_TAG
+                    if validation_certificate.is_none() =>
+                {
+                    validation_certificate = Some(Certificate::decode(block.contents())?)
                 }
-                _ => {}
+                _ => {
+                    return Err(SareError::Unexpected(
+                        "Unexpected public key bundle entry".into(),
+                    ));
+                }
             }
         }
 
@@ -387,7 +436,7 @@ impl SharedPublicKey {
     pub fn export<W: Write>(&self, mut output: W) -> Result<[u8; 32], SareError> {
         let fullchain_public_key = &self.fullchain_public_key;
 
-        output.write_all(fullchain_public_key.encode_pem().as_bytes())?;
+        output.write_all(&fullchain_public_key.encode()?)?;
 
         Ok(fullchain_public_key.calculate_fingerprint())
     }

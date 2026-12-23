@@ -12,8 +12,8 @@ use zeroize::Zeroizing;
 const KEYGEN: &[u8] = b"SARE/FN-DSA-512/draft-0.4/keygen/v1";
 const SIGNING: &[u8] = b"SARE/FN-DSA-512/draft-0.4/signing-rng/v1";
 const CONTEXT: DomainContext = DomainContext(b"SARE/FN-DSA-512/draft-0.4/v1");
-const PUBLIC_SIZE: usize = fn_dsa_draft::vrfy_key_size(FN_DSA_LOGN_512);
-const SIGNATURE_SIZE: usize = fn_dsa_draft::signature_size(FN_DSA_LOGN_512);
+pub(super) const PUBLIC_SIZE: usize = fn_dsa_draft::vrfy_key_size(FN_DSA_LOGN_512);
+pub(super) const SIGNATURE_SIZE: usize = fn_dsa_draft::signature_size(FN_DSA_LOGN_512);
 
 pub(super) fn keypair_from_seed(seed: &Seed) -> PQKeyPair {
     let child = seed.derive_32bytes_child_seed(Some(KEYGEN));

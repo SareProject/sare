@@ -15,7 +15,11 @@ categories = ["cryptography", "command-line-utilities", "development-tools"]
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
+[features]
+default = []
+legacy-bson = ["sare-core/legacy-bson"]
+
 [dependencies]
-sare-core = "0.2.1"
+sare-core = { version = "0.2.1", default-features = false }
 secrecy = "0.10.3"
 tempfile = "3.27.0"

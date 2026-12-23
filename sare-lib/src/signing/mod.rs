@@ -1,8 +1,8 @@
 use sare_core::{
     format::{
-        compact::FORMAT_VERSION,
         keys::SignaturePublicKeyFormat,
         signature::{SignatureFormat, SignatureHeaderFormat, SignatureMetadataFormat},
+        wire::VERSION as FORMAT_VERSION,
     },
     hybrid_sign::{ECSignature, PQSignature},
 };

@@ -19,9 +19,9 @@ use zeroize::Zeroizing;
 
 const KEYGEN_DOMAIN: &[u8] = b"SARE/Falcon512/keygen/v1";
 const SIGNING_RNG_DOMAIN: &[u8] = b"SARE/Falcon512/signing-rng/v1";
-const PUBLIC_KEY_SIZE: usize = fn_dsa::vrfy_key_size(FN_DSA_LOGN_512);
+pub(super) const PUBLIC_KEY_SIZE: usize = fn_dsa::vrfy_key_size(FN_DSA_LOGN_512);
 const SECRET_KEY_SIZE: usize = fn_dsa::sign_key_size(FN_DSA_LOGN_512);
-const SIGNATURE_SIZE: usize = fn_dsa::signature_size(FN_DSA_LOGN_512);
+pub(super) const SIGNATURE_SIZE: usize = fn_dsa::signature_size(FN_DSA_LOGN_512);
 
 /// Bridge to Falcon's infallible rand_core 0.6 interface. Only instantiated
 /// with a secret derived seed (keygen) or fresh OS entropy (signing). SHAKE's

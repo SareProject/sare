@@ -59,8 +59,8 @@ impl SignatureCommand {
 
         let message = fs::read(&generate.original_file)?;
         let signature = sign_engine.sign_detached(&message)?;
-        let bson_signature = signature.try_encode_with_magic_byte()?;
-        common::write_private_file(&generate.sign_file, &bson_signature)?;
+        let encoded_signature = signature.try_encode_with_magic_byte()?;
+        common::write_private_file(&generate.sign_file, &encoded_signature)?;
 
         println!(
             "{} Signature successfully generated!\n  📄 Original: {:?}\n  🔏 Signature File: {:?}",
@@ -72,7 +72,7 @@ impl SignatureCommand {
     }
 
     fn verify(&self, verify: &VerifySignature) -> Result<(), SareCLIError> {
-        let signed_message = fs::read(&verify.sign_file)?;
+        let signed_message = sare_lib::read_object(fs::File::open(&verify.sign_file)?)?;
         let original_message = fs::read(&verify.original_file)?;
 
         let signature_header_format =

@@ -63,9 +63,8 @@ Measured detached file sizes with X25519 + ML-KEM-768:
 |---|---:|---:|
 | Ed25519 + FN-DSA-512 | 34,480 | 3,198 |
 | Ed25519 + ML-DSA-65 | 81,468 | 6,895 |
-| Ed25519 + stateless SHRINCS | 70,076 | 7,459 |
 
-Readers select the layout by header version. Versions 1 and 2 use the
+For supported algorithms, readers select the layout by header version. Versions 1 and 2 use the
 legacy decoder; unbound signatures still fail verification. Older clients
 need an upgrade to read v3 signatures.
 
