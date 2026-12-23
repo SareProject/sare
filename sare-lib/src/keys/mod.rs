@@ -391,7 +391,16 @@ impl SharedPublicKey {
                         Some(if sare_core::format::wire::has_prefix(block.contents()) {
                             FullChainPublicKeyFormat::decode(block.contents())?
                         } else {
-                            FullChainPublicKeyFormat::decode_bson(block.contents())?
+                            #[cfg(feature = "legacy-bson")]
+                            {
+                                FullChainPublicKeyFormat::decode_bson(block.contents())?
+                            }
+                            #[cfg(not(feature = "legacy-bson"))]
+                            {
+                                return Err(SareError::Unexpected(
+                                    "Unsupported public key format".into(),
+                                ));
+                            }
                         });
                 }
                 sare_core::format::certificate::VALIDATION_PEM_TAG => {

@@ -1,15 +1,20 @@
+#[cfg(feature = "legacy-bson")]
 use byteorder::{LittleEndian, ReadBytesExt};
 use serde::{Deserialize, Serialize};
 use std::io;
+#[cfg(feature = "legacy-bson")]
 use std::io::Cursor;
 use std::io::Read;
 use std::io::Seek;
 use std::io::SeekFrom;
 
+#[cfg(feature = "legacy-bson")]
+use crate::format::ErrSection;
+use crate::format::FormatError;
 use crate::format::encryption::*;
 use crate::format::signature::*;
-use crate::format::{ErrSection, FormatError};
 
+#[cfg(feature = "legacy-bson")]
 use super::EncodablePublic;
 use sare_format::Object;
 
@@ -28,6 +33,7 @@ pub struct HeaderMetadataFormat {
     pub comment: Option<String>,
 }
 
+#[cfg(feature = "legacy-bson")]
 impl HeaderMetadataFormat {
     pub fn encode(&self) -> Vec<u8> {
         bson::ser::serialize_to_vec(&self).unwrap()
@@ -48,6 +54,7 @@ pub struct HeaderFormat {
 }
 
 impl HeaderFormat {
+    #[cfg(feature = "legacy-bson")]
     fn verify_magic_bytes(header: &[u8], cursor: &mut usize) -> Result<bool, FormatError> {
         if header.len() < *cursor + MAGIC_BYTES.len() {
             return Err(FormatError::InvalidHeader("Header is too short".into()));
@@ -58,6 +65,7 @@ impl HeaderFormat {
         Ok(magic_bytes == MAGIC_BYTES)
     }
 
+    #[cfg(feature = "legacy-bson")]
     fn read_u64(header: &[u8], cursor: &mut usize) -> Result<u64, FormatError> {
         if header.len() < *cursor + 8 {
             return Err(FormatError::InvalidHeader("Header is too short".into()));
@@ -69,6 +77,7 @@ impl HeaderFormat {
             .map_err(|_| FormatError::FailedToDecode(ErrSection::HEADER))
     }
 
+    #[cfg(feature = "legacy-bson")]
     fn read_u32(header: &[u8], cursor: &mut usize) -> Result<u32, FormatError> {
         if header.len() < *cursor + 4 {
             return Err(FormatError::InvalidHeader("Header is too short".into()));
@@ -80,6 +89,7 @@ impl HeaderFormat {
             .map_err(|_| FormatError::FailedToDecode(ErrSection::HEADER))
     }
 
+    #[cfg(feature = "legacy-bson")]
     fn read_length(header: &[u8], cursor: &mut usize) -> Result<usize, FormatError> {
         let length = Self::read_u64(header, cursor)?;
         let length = usize::try_from(length)
@@ -98,80 +108,94 @@ impl HeaderFormat {
         if self.version == sare_format::VERSION {
             return self.encode_v4();
         }
-        if !matches!(self.version, 1 | 2) {
-            return Err(sare_format::Error::InvalidPrefix.into());
+        #[cfg(feature = "legacy-bson")]
+        {
+            if !matches!(self.version, 1 | 2) {
+                return Err(sare_format::Error::InvalidPrefix.into());
+            }
+            let mut header: Vec<u8> = Vec::new();
+            header.extend(MAGIC_BYTES);
+
+            let mut header_buffer: Vec<u8> = Vec::new();
+
+            header_buffer.extend(&self.version.to_le_bytes());
+
+            let metadata_bson = self.metadata.encode();
+            header_buffer.extend(&(metadata_bson.len() as u64).to_le_bytes());
+            header_buffer.extend(metadata_bson);
+
+            if let Some(signature) = &self.signature {
+                let signature_bson = signature.encode_bson();
+                header_buffer.extend(&(signature_bson.len() as u64).to_le_bytes());
+                header_buffer.extend(signature_bson);
+            } else {
+                header_buffer.extend(&0u64.to_le_bytes());
+            }
+
+            header.extend(&(header_buffer.len() as u64).to_le_bytes());
+            header.extend(header_buffer);
+
+            Ok(header)
         }
-        let mut header: Vec<u8> = Vec::new();
-        header.extend(MAGIC_BYTES);
-
-        let mut header_buffer: Vec<u8> = Vec::new();
-
-        header_buffer.extend(&self.version.to_le_bytes());
-
-        let metadata_bson = self.metadata.encode();
-        header_buffer.extend(&(metadata_bson.len() as u64).to_le_bytes());
-        header_buffer.extend(metadata_bson);
-
-        if let Some(signature) = &self.signature {
-            let signature_bson = signature.encode_bson();
-            header_buffer.extend(&(signature_bson.len() as u64).to_le_bytes());
-            header_buffer.extend(signature_bson);
-        } else {
-            header_buffer.extend(&0u64.to_le_bytes());
+        #[cfg(not(feature = "legacy-bson"))]
+        {
+            Err(sare_format::Error::InvalidPrefix.into())
         }
-
-        header.extend(&(header_buffer.len() as u64).to_le_bytes());
-        header.extend(header_buffer);
-
-        Ok(header)
     }
 
     pub fn decode(header: &[u8]) -> Result<Self, FormatError> {
         if sare_format::has_prefix(header) {
             return Self::decode_v4(header);
         }
-        let mut cursor = 0;
+        #[cfg(feature = "legacy-bson")]
+        {
+            let mut cursor = 0;
 
-        if !Self::verify_magic_bytes(header, &mut cursor)? {
-            return Err(FormatError::FailedToDecode(ErrSection::HEADER));
+            if !Self::verify_magic_bytes(header, &mut cursor)? {
+                return Err(FormatError::FailedToDecode(ErrSection::HEADER));
+            }
+
+            let header_length = Self::read_length(header, &mut cursor)?;
+
+            if header_length > MAX_HEADER_LEN || header_length != header.len() - cursor {
+                return Err(FormatError::FailedToDecode(ErrSection::HEADER));
+            }
+
+            let version = Self::read_u32(header, &mut cursor)?;
+            if !matches!(version, 1 | 2) {
+                return Err(sare_format::Error::InvalidPrefix.into());
+            }
+            let metadata_length = Self::read_length(header, &mut cursor)?;
+
+            let metadata_bson = &header[cursor..cursor + metadata_length];
+            let metadata = HeaderMetadataFormat::decode(metadata_bson)?;
+            cursor += metadata_length;
+
+            let signature_length = Self::read_length(header, &mut cursor)?;
+
+            let signature = if signature_length > 0 {
+                let signature_bson = &header[cursor..cursor + signature_length];
+                Some(SignatureFormat::decode_bson(signature_bson)?)
+            } else {
+                None
+            };
+
+            if cursor + signature_length != header.len() {
+                return Err(FormatError::InvalidHeader(
+                    "Trailing bytes in the header".into(),
+                ));
+            }
+
+            Ok(HeaderFormat {
+                version,
+                metadata,
+                signature,
+            })
         }
-
-        let header_length = Self::read_length(header, &mut cursor)?;
-
-        if header_length > MAX_HEADER_LEN || header_length != header.len() - cursor {
-            return Err(FormatError::FailedToDecode(ErrSection::HEADER));
+        #[cfg(not(feature = "legacy-bson"))]
+        {
+            Err(sare_format::Error::InvalidPrefix.into())
         }
-
-        let version = Self::read_u32(header, &mut cursor)?;
-        if !matches!(version, 1 | 2) {
-            return Err(sare_format::Error::InvalidPrefix.into());
-        }
-        let metadata_length = Self::read_length(header, &mut cursor)?;
-
-        let metadata_bson = &header[cursor..cursor + metadata_length];
-        let metadata = HeaderMetadataFormat::decode(metadata_bson)?;
-        cursor += metadata_length;
-
-        let signature_length = Self::read_length(header, &mut cursor)?;
-
-        let signature = if signature_length > 0 {
-            let signature_bson = &header[cursor..cursor + signature_length];
-            Some(SignatureFormat::decode_bson(signature_bson)?)
-        } else {
-            None
-        };
-
-        if cursor + signature_length != header.len() {
-            return Err(FormatError::InvalidHeader(
-                "Trailing bytes in the header".into(),
-            ));
-        }
-
-        Ok(HeaderFormat {
-            version,
-            metadata,
-            signature,
-        })
     }
 
     pub fn peek_header_seek<R: Read + Seek>(reader: &mut R) -> std::io::Result<Vec<u8>> {
@@ -195,7 +219,7 @@ impl HeaderFormat {
             reader.read_exact(&mut bytes[sare_format::PREFIX_LENGTH..])?;
             return Ok(bytes);
         }
-        if &magic != MAGIC_BYTES {
+        if !cfg!(feature = "legacy-bson") || &magic != MAGIC_BYTES {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "Invalid file prefix",
@@ -237,27 +261,33 @@ impl HeaderFormat {
         if sare_format::has_prefix(header) {
             return Self::unsigned_v4(header);
         }
-        let mut cursor = 0;
+        #[cfg(feature = "legacy-bson")]
+        {
+            let mut cursor = 0;
 
-        if !Self::verify_magic_bytes(header, &mut cursor)? {
-            return Err(FormatError::FailedToDecode(ErrSection::HEADER));
+            if !Self::verify_magic_bytes(header, &mut cursor)? {
+                return Err(FormatError::FailedToDecode(ErrSection::HEADER));
+            }
+
+            let _header_length = Self::read_u64(header, &mut cursor)?;
+            let _version = Self::read_u32(header, &mut cursor)?;
+            let metadata_length = Self::read_length(header, &mut cursor)?;
+
+            let unsigned_buffer_len = 4 + 8 + metadata_length + 8;
+
+            let mut unsigned_header = Vec::with_capacity(cursor + metadata_length + 8);
+            unsigned_header.extend_from_slice(&header[..MAGIC_BYTES.len()]);
+            unsigned_header.extend_from_slice(&(unsigned_buffer_len as u64).to_le_bytes());
+            unsigned_header
+                .extend_from_slice(&header[MAGIC_BYTES.len() + 8..cursor + metadata_length]);
+            unsigned_header.extend_from_slice(&0u64.to_le_bytes());
+
+            Ok(unsigned_header)
         }
-
-        let _header_length = Self::read_u64(header, &mut cursor)?;
-        let _version = Self::read_u32(header, &mut cursor)?;
-        let metadata_length = Self::read_length(header, &mut cursor)?;
-
-        // The unsigned header buffer ends right after the metadata,
-        // the signature section is replaced by a zero length
-        let unsigned_buffer_len = 4 + 8 + metadata_length + 8;
-
-        let mut unsigned_header = Vec::with_capacity(cursor + metadata_length + 8);
-        unsigned_header.extend_from_slice(&header[..MAGIC_BYTES.len()]);
-        unsigned_header.extend_from_slice(&(unsigned_buffer_len as u64).to_le_bytes());
-        unsigned_header.extend_from_slice(&header[MAGIC_BYTES.len() + 8..cursor + metadata_length]);
-        unsigned_header.extend_from_slice(&0u64.to_le_bytes());
-
-        Ok(unsigned_header)
+        #[cfg(not(feature = "legacy-bson"))]
+        {
+            Err(sare_format::Error::InvalidPrefix.into())
+        }
     }
 
     pub fn is_signed(&self) -> bool {
@@ -267,7 +297,7 @@ impl HeaderFormat {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "legacy-bson"))]
 mod tests {
     use super::*;
     use crate::encryption::EncryptionAlgorithm;

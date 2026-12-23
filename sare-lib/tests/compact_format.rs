@@ -1,3 +1,4 @@
+#![cfg(feature = "legacy-bson")]
 use std::io::Cursor;
 
 use sare_core::{

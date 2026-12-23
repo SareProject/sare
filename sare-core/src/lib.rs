@@ -7,6 +7,7 @@ pub mod seed;
 
 use std::fmt;
 
+#[cfg(feature = "legacy-bson")]
 pub use bson;
 use encryption::error::EncryptionError;
 use format::error::FormatError;

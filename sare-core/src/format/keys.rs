@@ -1,8 +1,10 @@
+#[cfg(feature = "legacy-bson")]
 mod legacy;
 
 use secrecy::{ExposeSecret, SecretBox, SecretString};
 use serde::{Deserialize, Serialize};
 
+#[cfg(feature = "legacy-bson")]
 use super::compact::*;
 use super::{EncodablePublic, EncodableSecret};
 
@@ -38,6 +40,7 @@ impl SignaturePublicKeyFormat {
 }
 
 impl EncodablePublic for SignaturePublicKeyFormat {
+    #[cfg(feature = "legacy-bson")]
     fn encode_bson(&self) -> Vec<u8> {
         bson::ser::serialize_to_vec(&SigningPublicV3 {
             format_version: FORMAT_VERSION,
@@ -46,6 +49,7 @@ impl EncodablePublic for SignaturePublicKeyFormat {
         .unwrap()
     }
 
+    #[cfg(feature = "legacy-bson")]
     fn decode_bson(bson_data: &[u8]) -> Result<Self, FormatError> {
         if is_versioned(bson_data)? {
             let wire: SigningPublicV3 = bson::de::deserialize_from_slice(bson_data)?;
@@ -55,6 +59,7 @@ impl EncodablePublic for SignaturePublicKeyFormat {
         legacy::decode(bson_data)
     }
 
+    #[cfg(feature = "legacy-bson")]
     fn encode_pem(&self) -> String {
         let pem = pem::Pem::new(SIGNATURE_PUBLIC_KEY_PEM_TAG, self.encode_bson().as_slice());
         pem::encode(&pem)
@@ -66,7 +71,14 @@ impl EncodablePublic for SignaturePublicKeyFormat {
         if sare_format::has_prefix(pem.contents()) {
             Self::decode(pem.contents())
         } else {
-            Self::decode_bson(pem.contents())
+            #[cfg(feature = "legacy-bson")]
+            {
+                Self::decode_bson(pem.contents())
+            }
+            #[cfg(not(feature = "legacy-bson"))]
+            {
+                Err(sare_format::Error::InvalidPrefix.into())
+            }
         }
     }
 }
@@ -91,6 +103,7 @@ impl EncryptionPublicKeyFormat {
 }
 
 impl EncodablePublic for EncryptionPublicKeyFormat {
+    #[cfg(feature = "legacy-bson")]
     fn encode_bson(&self) -> Vec<u8> {
         bson::ser::serialize_to_vec(&EncryptionPublicV3 {
             format_version: FORMAT_VERSION,
@@ -99,6 +112,7 @@ impl EncodablePublic for EncryptionPublicKeyFormat {
         .unwrap()
     }
 
+    #[cfg(feature = "legacy-bson")]
     fn decode_bson(bson_data: &[u8]) -> Result<Self, FormatError> {
         if is_versioned(bson_data)? {
             let wire: EncryptionPublicV3 = bson::de::deserialize_from_slice(bson_data)?;
@@ -108,6 +122,7 @@ impl EncodablePublic for EncryptionPublicKeyFormat {
         legacy::decode(bson_data)
     }
 
+    #[cfg(feature = "legacy-bson")]
     fn encode_pem(&self) -> String {
         let pem = pem::Pem::new(ENCRYPTION_PUBLIC_KEY_PEM_TAG, self.encode_bson().as_slice());
         pem::encode(&pem)
@@ -119,7 +134,14 @@ impl EncodablePublic for EncryptionPublicKeyFormat {
         if sare_format::has_prefix(pem.contents()) {
             Self::decode(pem.contents())
         } else {
-            Self::decode_bson(pem.contents())
+            #[cfg(feature = "legacy-bson")]
+            {
+                Self::decode_bson(pem.contents())
+            }
+            #[cfg(not(feature = "legacy-bson"))]
+            {
+                Err(sare_format::Error::InvalidPrefix.into())
+            }
         }
     }
 }
@@ -131,10 +153,12 @@ pub struct FullChainPublicKeyFormat {
 }
 
 impl EncodablePublic for FullChainPublicKeyFormat {
+    #[cfg(feature = "legacy-bson")]
     fn encode_bson(&self) -> Vec<u8> {
         bson::ser::serialize_to_vec(&FullChainV3::from(self)).unwrap()
     }
 
+    #[cfg(feature = "legacy-bson")]
     fn decode_bson(bson_data: &[u8]) -> Result<Self, FormatError> {
         if is_versioned(bson_data)? {
             let wire: FullChainV3 = bson::de::deserialize_from_slice(bson_data)?;
@@ -143,6 +167,7 @@ impl EncodablePublic for FullChainPublicKeyFormat {
         legacy::decode(bson_data)
     }
 
+    #[cfg(feature = "legacy-bson")]
     fn encode_pem(&self) -> String {
         let pem = pem::Pem::new(FULLCHAIN_PUBLIC_KEY_PEM_TAG, self.encode_bson().as_slice());
         pem::encode(&pem)
@@ -154,7 +179,14 @@ impl EncodablePublic for FullChainPublicKeyFormat {
         if sare_format::has_prefix(pem.contents()) {
             Self::decode(pem.contents())
         } else {
-            Self::decode_bson(pem.contents())
+            #[cfg(feature = "legacy-bson")]
+            {
+                Self::decode_bson(pem.contents())
+            }
+            #[cfg(not(feature = "legacy-bson"))]
+            {
+                Err(sare_format::Error::InvalidPrefix.into())
+            }
         }
     }
 }
@@ -269,10 +301,12 @@ impl SecretKeyFormat {
 }
 
 impl EncodableSecret for SecretKeyFormat {
+    #[cfg(feature = "legacy-bson")]
     fn encode_bson(&self) -> SecretBox<[u8]> {
         SecretBox::new(bson::ser::serialize_to_vec(&self).unwrap().into())
     }
 
+    #[cfg(feature = "legacy-bson")]
     fn decode_bson(bson_secretkey: &SecretBox<[u8]>) -> Result<Self, FormatError> {
         let secret_key =
             bson::de::deserialize_from_slice::<SecretKeyFormat>(bson_secretkey.expose_secret());
@@ -280,6 +314,7 @@ impl EncodableSecret for SecretKeyFormat {
         Ok(secret_key?)
     }
 
+    #[cfg(feature = "legacy-bson")]
     fn encode_pem(&self) -> SecretString {
         let pem = pem::Pem::new(MASTER_KEY_PEM_TAG, self.encode_bson().expose_secret());
 
@@ -296,7 +331,14 @@ impl EncodableSecret for SecretKeyFormat {
         if sare_format::has_prefix(data.expose_secret()) {
             Self::decode_v4(data.expose_secret())
         } else {
-            Self::decode_bson(&data)
+            #[cfg(feature = "legacy-bson")]
+            {
+                Self::decode_bson(&data)
+            }
+            #[cfg(not(feature = "legacy-bson"))]
+            {
+                Err(sare_format::Error::InvalidPrefix.into())
+            }
         }
     }
 }

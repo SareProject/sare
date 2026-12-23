@@ -1,3 +1,4 @@
+#[cfg(feature = "legacy-bson")]
 mod legacy;
 
 use std::str::FromStr;

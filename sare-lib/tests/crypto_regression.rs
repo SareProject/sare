@@ -688,6 +688,7 @@ fn known_issuer_verification_checks_version_and_identity() {
     assert!(Signing::verify_with_public_keys(&signature, b"message", &public_key).is_err());
 }
 
+#[cfg(feature = "legacy-bson")]
 #[test]
 fn malformed_public_keys_and_signatures_return_errors() {
     use sare_lib::{
@@ -734,21 +735,24 @@ fn overflowing_inner_header_lengths_return_errors() {
         assert!(HeaderFormat::separate_header(&mut Cursor::new(&malformed)).is_err());
         assert!(HeaderFormat::decode(&malformed).is_err());
     }
-    let mut legacy = HeaderFormat::decode(&header).unwrap();
-    legacy.version = 2;
-    let header = legacy.encode().unwrap();
-    for length in [u64::MAX, u64::MAX - 20, 4 * 1024 * 1024] {
-        let mut malformed = header.clone();
-        malformed[21..29].copy_from_slice(&length.to_le_bytes());
-        assert!(HeaderFormat::decode(&malformed).is_err());
-        assert!(HeaderFormat::rebuild_unsigned_header(&malformed).is_err());
-    }
+    #[cfg(feature = "legacy-bson")]
+    {
+        let mut legacy = HeaderFormat::decode(&header).unwrap();
+        legacy.version = 2;
+        let header = legacy.encode().unwrap();
+        for length in [u64::MAX, u64::MAX - 20, 4 * 1024 * 1024] {
+            let mut malformed = header.clone();
+            malformed[21..29].copy_from_slice(&length.to_le_bytes());
+            assert!(HeaderFormat::decode(&malformed).is_err());
+            assert!(HeaderFormat::rebuild_unsigned_header(&malformed).is_err());
+        }
 
-    let decoded = HeaderFormat::decode(&header).unwrap();
-    let signature_offset = 29 + decoded.metadata.encode().len();
-    let mut malformed = header;
-    malformed[signature_offset..signature_offset + 8].copy_from_slice(&u64::MAX.to_le_bytes());
-    assert!(HeaderFormat::decode(&malformed).is_err());
+        let decoded = HeaderFormat::decode(&header).unwrap();
+        let signature_offset = 29 + decoded.metadata.encode().len();
+        let mut malformed = header;
+        malformed[signature_offset..signature_offset + 8].copy_from_slice(&u64::MAX.to_le_bytes());
+        assert!(HeaderFormat::decode(&malformed).is_err());
+    }
 }
 
 #[test]
@@ -856,8 +860,7 @@ fn masterkey_import_requires_a_passphrase_and_valid_seed_length() {
         if seed_length == 128 {
             // The missing-passphrase path must reject the encrypted seed,
             // not silently derive a new identity from its ciphertext
-            let mut duplicate = Vec::new();
-            use sare_lib::keys::EncodableSecret;
+
             use secrecy::ExposeSecret;
             let armored = decoded.encode_armored().unwrap();
             let imported = MasterKey::decode_pem(armored.expose_secret().as_bytes()).unwrap();
@@ -870,13 +873,17 @@ fn masterkey_import_requires_a_passphrase_and_valid_seed_length() {
                 key.get_fullchain_public_fingerprint(),
                 masterkey.get_fullchain_public_fingerprint()
             );
-            duplicate.extend_from_slice(decoded.encode_pem().expose_secret().as_bytes());
-            assert!(
-                MasterKey::import(MasterKey::decode_pem(Cursor::new(duplicate)).unwrap(), None)
-                    .is_err()
-            );
+            #[cfg(feature = "legacy-bson")]
+            {
+                use sare_lib::keys::EncodableSecret;
+                let mut duplicate = Vec::new();
+                duplicate.extend_from_slice(decoded.encode_pem().expose_secret().as_bytes());
+                assert!(
+                    MasterKey::import(MasterKey::decode_pem(Cursor::new(duplicate)).unwrap(), None)
+                        .is_err()
+                );
+            }
         }
-
         let result =
             MasterKey::import(decoded, Some(SecretBox::new(b"passphrase".to_vec().into())));
         if seed_length == 128 {
@@ -942,6 +949,7 @@ fn validation_certificate_verifies_with_its_known_issuer() {
 }
 
 #[test]
+#[cfg(feature = "legacy-bson")]
 fn version_one_symmetric_files_remain_readable() {
     use sare_lib::format::header::HeaderFormat;
 

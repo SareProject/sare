@@ -1,13 +1,19 @@
+#[cfg(feature = "legacy-bson")]
 use std::io::Cursor;
 
 use sare_format::{Error, Field::*, Object};
 use serde::{Deserialize, Serialize};
 
+#[cfg(feature = "legacy-bson")]
 use crate::format::EncodablePublic;
+#[cfg(feature = "legacy-bson")]
 use crate::format::compact::{FORMAT_VERSION, FullChainV3, HybridSignaturesV3};
-use crate::format::error::{ErrSection, FormatError};
+#[cfg(feature = "legacy-bson")]
+use crate::format::error::ErrSection;
+use crate::format::error::FormatError;
 use crate::format::keys::FullChainPublicKeyFormat;
 use crate::hybrid_sign::{ECAlgorithm, PQAlgorithm};
+#[cfg(feature = "legacy-bson")]
 use byteorder::{LittleEndian, ReadBytesExt};
 
 pub const SIGNATURE_TAG: &str = "SARE MESSAGE";
@@ -39,6 +45,7 @@ pub struct SignatureHeaderFormat {
     pub signature: SignatureFormat,
 }
 
+#[cfg(feature = "legacy-bson")]
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SignatureEnvelopeV3 {
@@ -131,6 +138,7 @@ impl SignatureFormat {
     }
 }
 
+#[cfg(feature = "legacy-bson")]
 impl SignatureEnvelopeV3 {
     fn from_signature(signature: &SignatureFormat) -> Result<Self, FormatError> {
         let key = signature
@@ -176,6 +184,7 @@ impl SignatureEnvelopeV3 {
 }
 
 impl SignatureHeaderFormat {
+    #[cfg(feature = "legacy-bson")]
     fn verify_magic_bytes(header: &[u8], cursor: &mut usize) -> Result<bool, FormatError> {
         if header.len().saturating_sub(*cursor) < SIGNATURE_MAGIC_BYTE.len() {
             return Err(FormatError::InvalidHeader(
@@ -187,6 +196,7 @@ impl SignatureHeaderFormat {
         Ok(magic_bytes == SIGNATURE_MAGIC_BYTE)
     }
 
+    #[cfg(feature = "legacy-bson")]
     fn read_u32(header: &[u8], cursor: &mut usize) -> Result<u32, FormatError> {
         if header.len().saturating_sub(*cursor) < 4 {
             return Err(FormatError::InvalidHeader(
@@ -214,22 +224,29 @@ impl SignatureHeaderFormat {
                     Object::DetachedSignature
                 });
         }
-        let mut header: Vec<u8> = Vec::new();
-        header.extend(SIGNATURE_MAGIC_BYTE);
-        header.extend(self.version.to_le_bytes());
-        match self.version {
-            1 | 2 => bson::ser::serialize_to_buffer(&self.signature, &mut header)?,
-            FORMAT_VERSION => {
-                let envelope = SignatureEnvelopeV3::from_signature(&self.signature)?;
-                bson::ser::serialize_to_buffer(&envelope, &mut header)?;
+        #[cfg(feature = "legacy-bson")]
+        {
+            let mut header: Vec<u8> = Vec::new();
+            header.extend(SIGNATURE_MAGIC_BYTE);
+            header.extend(self.version.to_le_bytes());
+            match self.version {
+                1 | 2 => bson::ser::serialize_to_buffer(&self.signature, &mut header)?,
+                FORMAT_VERSION => {
+                    let envelope = SignatureEnvelopeV3::from_signature(&self.signature)?;
+                    bson::ser::serialize_to_buffer(&envelope, &mut header)?;
+                }
+                _ => {
+                    return Err(FormatError::InvalidHeader(
+                        "Unsupported signature version".into(),
+                    ));
+                }
             }
-            _ => {
-                return Err(FormatError::InvalidHeader(
-                    "Unsupported signature version".into(),
-                ));
-            }
+            Ok(header)
         }
-        Ok(header)
+        #[cfg(not(feature = "legacy-bson"))]
+        {
+            Err(sare_format::Error::InvalidPrefix.into())
+        }
     }
 
     pub fn decode_with_magic_byte(signature_header: &[u8]) -> Result<Self, FormatError> {
@@ -244,32 +261,41 @@ impl SignatureHeaderFormat {
                 signature: SignatureFormat::decode_v4(kind, signature_header)?,
             });
         }
-        let mut cursor = 0;
+        #[cfg(feature = "legacy-bson")]
+        {
+            let mut cursor = 0;
 
-        if !Self::verify_magic_bytes(signature_header, &mut cursor)? {
-            return Err(FormatError::FailedToDecode(ErrSection::HEADER));
+            if !Self::verify_magic_bytes(signature_header, &mut cursor)? {
+                return Err(FormatError::FailedToDecode(ErrSection::HEADER));
+            }
+
+            let version = Self::read_u32(signature_header, &mut cursor)?;
+
+            let bson_data = &signature_header[cursor..];
+            let signature = match version {
+                1 | 2 => SignatureFormat::decode_bson(bson_data)?,
+                FORMAT_VERSION => {
+                    let envelope: SignatureEnvelopeV3 =
+                        bson::de::deserialize_from_slice(bson_data)?;
+                    envelope.into_signature()?
+                }
+                _ => {
+                    return Err(FormatError::InvalidHeader(
+                        "Unsupported signature version".into(),
+                    ));
+                }
+            };
+
+            Ok(SignatureHeaderFormat { version, signature })
         }
-
-        let version = Self::read_u32(signature_header, &mut cursor)?;
-
-        let bson_data = &signature_header[cursor..];
-        let signature = match version {
-            1 | 2 => SignatureFormat::decode_bson(bson_data)?,
-            FORMAT_VERSION => {
-                let envelope: SignatureEnvelopeV3 = bson::de::deserialize_from_slice(bson_data)?;
-                envelope.into_signature()?
-            }
-            _ => {
-                return Err(FormatError::InvalidHeader(
-                    "Unsupported signature version".into(),
-                ));
-            }
-        };
-
-        Ok(SignatureHeaderFormat { version, signature })
+        #[cfg(not(feature = "legacy-bson"))]
+        {
+            Err(sare_format::Error::InvalidPrefix.into())
+        }
     }
 }
 
+#[cfg(feature = "legacy-bson")]
 impl EncodablePublic for SignatureFormat {
     fn encode_bson(&self) -> Vec<u8> {
         bson::ser::serialize_to_vec(&self).unwrap()
