@@ -396,8 +396,11 @@ fn tampered_signature_fails_decryption() {
 
     let mut tampered = encrypted.into_inner();
 
-    // Flip a byte inside the signature BSON in the header
-    let header_len = u64::from_le_bytes(tampered[9..17].try_into().unwrap()) as usize + 9 + 8 - 1;
+    let header_len =
+        sare_lib::format::header::HeaderFormat::separate_header(&mut Cursor::new(&tampered))
+            .unwrap()
+            .len()
+            - 1;
     tampered[header_len] ^= 0xff;
 
     let mut decrypted = Cursor::new(Vec::new());
@@ -431,14 +434,18 @@ fn tampered_header_fails_decryption() {
 
     let mut tampered = encrypted.into_inner();
 
-    // Modify the kdf salt inside the header BSON, the signature no longer matches
-    let kdf_salt_index = tampered
-        .windows(8)
-        .position(|window| window == b"kdf_salt")
-        .expect("header must contain the kdf salt field");
-
-    let bson_value_index = kdf_salt_index + 8 + 1;
-    tampered[bson_value_index] ^= 0xff;
+    let bytes =
+        sare_lib::format::header::HeaderFormat::separate_header(&mut Cursor::new(&tampered))
+            .unwrap();
+    let mut header = sare_lib::format::header::HeaderFormat::decode(&bytes).unwrap();
+    header
+        .metadata
+        .encryption_metadata
+        .kem_metadata
+        .as_mut()
+        .unwrap()
+        .kdf_salt[0] ^= 1;
+    tampered[..bytes.len()].copy_from_slice(&header.encode().unwrap());
 
     let mut decrypted = Cursor::new(Vec::new());
     let result =
@@ -467,7 +474,6 @@ fn corrupted_header_is_an_error() {
 
     let mut corrupted = encrypted.into_inner();
 
-    // Corrupt a byte inside the BSON metadata
     corrupted[30] ^= 0xff;
 
     let mut decrypted = Cursor::new(Vec::new());
@@ -515,34 +521,11 @@ fn exaggerated_kdf_parameters_are_rejected() {
 
     let mut amplified = encrypted.into_inner();
 
-    // Overwrite the scrypt parameters in the header with p = 300000,
-    // the encoded tuple is 10 bytes of little endian scalars at the end of the pkdf blob
-    let scrypt_index = amplified
-        .windows(6)
-        .position(|window| window == b"Scrypt")
-        .expect("header must contain the scrypt algorithm");
-
-    // BSON: 0x00 log_n, 0x10 r (i32), 0x10 p (i32)
-    let params_index = scrypt_index + 6 + 1;
-    let (log_n, r, p) = (
-        amplified[params_index],
-        i32::from_le_bytes(
-            amplified[params_index + 1..params_index + 5]
-                .try_into()
-                .unwrap(),
-        ),
-        i32::from_le_bytes(
-            amplified[params_index + 5..params_index + 9]
-                .try_into()
-                .unwrap(),
-        ),
-    );
-
-    // Keep the recommended log_n and r, blow up p
-    amplified[params_index] = log_n;
-    amplified[params_index + 1..params_index + 5].copy_from_slice(&r.to_le_bytes());
-    amplified[params_index + 5..params_index + 9].copy_from_slice(&300_000i32.to_le_bytes());
-    let _ = p;
+    let header =
+        sare_lib::format::header::HeaderFormat::separate_header(&mut Cursor::new(&amplified))
+            .unwrap();
+    assert_eq!(&header[header.len() - 2..], &[5, 1]);
+    amplified[header.len() - 1] = 17;
 
     let mut decrypted = Cursor::new(Vec::new());
     let result = Decryptor::decrypt_with_passphrase(
@@ -745,6 +728,15 @@ fn overflowing_inner_header_lengths_return_errors() {
     let mut reader = Cursor::new(encrypted);
     let header = HeaderFormat::separate_header(&mut reader).unwrap();
 
+    for length in [0u32, 65537, u32::MAX] {
+        let mut malformed = header.clone();
+        malformed[8..12].copy_from_slice(&length.to_le_bytes());
+        assert!(HeaderFormat::separate_header(&mut Cursor::new(&malformed)).is_err());
+        assert!(HeaderFormat::decode(&malformed).is_err());
+    }
+    let mut legacy = HeaderFormat::decode(&header).unwrap();
+    legacy.version = 2;
+    let header = legacy.encode().unwrap();
     for length in [u64::MAX, u64::MAX - 20, 4 * 1024 * 1024] {
         let mut malformed = header.clone();
         malformed[21..29].copy_from_slice(&length.to_le_bytes());
@@ -785,7 +777,7 @@ fn asymmetric_authentication_failure_never_writes_plaintext() {
         } else {
             header.signature.as_mut().unwrap().ec_signature[0] ^= 1;
         }
-        let mut modified = header.encode();
+        let mut modified = header.encode().unwrap();
         modified.extend_from_slice(payload);
         let mut output = b"existing data".to_vec();
         let result = Decryptor::new(recipient.clone())
@@ -966,7 +958,7 @@ fn version_one_symmetric_files_remain_readable() {
     let header_bytes = HeaderFormat::separate_header(&mut Cursor::new(&encrypted)).unwrap();
     let mut header = HeaderFormat::decode(&header_bytes).unwrap();
     header.version = 1;
-    let mut legacy = header.encode();
+    let mut legacy = header.encode().unwrap();
     legacy.extend_from_slice(&encrypted[header_bytes.len()..]);
     let mut output = Vec::new();
     Decryptor::decrypt_with_passphrase(

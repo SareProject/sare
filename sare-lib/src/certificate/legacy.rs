@@ -2,7 +2,7 @@
 //! Keep signed payload bytes intact; unbound v1 signatures remain rejected.
 
 use super::{Certificate, CertificateFormat, EncodablePublic};
-use crate::{SARE_VERSION, SareError, signing::Signing};
+use crate::{SareError, signing::Signing};
 use sare_core::format::signature::{SIGNATURE_MAGIC_BYTE, SignatureHeaderFormat};
 
 pub(super) fn is_encoded(data: &[u8]) -> bool {
@@ -15,7 +15,7 @@ pub(super) fn encode(certificate: &Certificate) -> Vec<u8> {
 
 pub(super) fn decode(data: &[u8]) -> Result<Certificate, SareError> {
     let signature_header = SignatureHeaderFormat::decode_with_magic_byte(data)?;
-    if !(1..=SARE_VERSION).contains(&signature_header.version) {
+    if !(1..=2).contains(&signature_header.version) {
         return Err(SareError::Unexpected(
             "Unsupported legacy certificate version".into(),
         ));

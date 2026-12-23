@@ -11,6 +11,9 @@ use crate::format::signature::*;
 use crate::format::{ErrSection, FormatError};
 
 use super::EncodablePublic;
+use sare_format::Object;
+
+mod v4;
 
 const MAGIC_BYTES: &[u8; 9] = b"SARECRYPT";
 const MAX_HEADER_LEN: usize = 4 * 1024 * 1024; // 4MiB, enough for signature and metadata
@@ -91,7 +94,13 @@ impl HeaderFormat {
         Ok(length)
     }
 
-    pub fn encode(&self) -> Vec<u8> {
+    pub fn encode(&self) -> Result<Vec<u8>, FormatError> {
+        if self.version == sare_format::VERSION {
+            return self.encode_v4();
+        }
+        if !matches!(self.version, 1 | 2) {
+            return Err(sare_format::Error::InvalidPrefix.into());
+        }
         let mut header: Vec<u8> = Vec::new();
         header.extend(MAGIC_BYTES);
 
@@ -114,10 +123,13 @@ impl HeaderFormat {
         header.extend(&(header_buffer.len() as u64).to_le_bytes());
         header.extend(header_buffer);
 
-        header
+        Ok(header)
     }
 
     pub fn decode(header: &[u8]) -> Result<Self, FormatError> {
+        if sare_format::has_prefix(header) {
+            return Self::decode_v4(header);
+        }
         let mut cursor = 0;
 
         if !Self::verify_magic_bytes(header, &mut cursor)? {
@@ -131,6 +143,9 @@ impl HeaderFormat {
         }
 
         let version = Self::read_u32(header, &mut cursor)?;
+        if !matches!(version, 1 | 2) {
+            return Err(sare_format::Error::InvalidPrefix.into());
+        }
         let metadata_length = Self::read_length(header, &mut cursor)?;
 
         let metadata_bson = &header[cursor..cursor + metadata_length];
@@ -160,38 +175,32 @@ impl HeaderFormat {
     }
 
     pub fn peek_header_seek<R: Read + Seek>(reader: &mut R) -> std::io::Result<Vec<u8>> {
-        let pos = reader.stream_position()?; // save current position
-
-        let mut magic = [0u8; 9];
-        reader.read_exact(&mut magic)?;
-
-        let mut len_buf = [0u8; 8];
-        reader.read_exact(&mut len_buf)?;
-        let header_len = u64::from_le_bytes(len_buf);
-
-        if header_len > MAX_HEADER_LEN as u64 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "Header length exceeds the maximum allowed size",
-            ));
-        }
-
-        let mut header_buf = vec![0u8; header_len as usize];
-        reader.read_exact(&mut header_buf)?;
-
-        reader.seek(SeekFrom::Start(pos))?; // rewind
-
-        let mut full = Vec::with_capacity(magic.len() + 8 + header_buf.len());
-        full.extend_from_slice(&magic);
-        full.extend_from_slice(&len_buf);
-        full.extend_from_slice(&header_buf);
-
-        Ok(full)
+        let pos = reader.stream_position()?;
+        let header = Self::separate_header(reader);
+        reader.seek(SeekFrom::Start(pos))?;
+        header
     }
 
     pub fn separate_header<R: Read>(reader: &mut R) -> io::Result<Vec<u8>> {
         let mut magic = [0u8; MAGIC_BYTES.len()];
         reader.read_exact(&mut magic)?;
+        if sare_format::has_prefix(&magic) {
+            let mut bytes = vec![0; sare_format::PREFIX_LENGTH];
+            bytes[..magic.len()].copy_from_slice(&magic);
+            reader.read_exact(&mut bytes[magic.len()..])?;
+            let length = Object::EncryptedFile
+                .length(&bytes)
+                .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
+            bytes.resize(sare_format::PREFIX_LENGTH + length, 0);
+            reader.read_exact(&mut bytes[sare_format::PREFIX_LENGTH..])?;
+            return Ok(bytes);
+        }
+        if &magic != MAGIC_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Invalid file prefix",
+            ));
+        }
 
         let mut len_buf = [0u8; 8];
         reader.read_exact(&mut len_buf)?;
@@ -225,6 +234,9 @@ impl HeaderFormat {
     /// the signature itself is never covered by the signature
     pub fn rebuild_unsigned_header(header: &[u8]) -> Result<Vec<u8>, FormatError> {
         Self::decode(header)?;
+        if sare_format::has_prefix(header) {
+            return Self::unsigned_v4(header);
+        }
         let mut cursor = 0;
 
         if !Self::verify_magic_bytes(header, &mut cursor)? {
@@ -300,7 +312,10 @@ mod tests {
             signature: None,
         };
 
-        assert_eq!(ENCODED_HEADER, BASE64_STANDARD.encode(header.encode()));
+        assert_eq!(
+            ENCODED_HEADER,
+            BASE64_STANDARD.encode(header.encode().unwrap())
+        );
     }
 
     #[test]
@@ -317,6 +332,9 @@ mod tests {
         let decoded_header =
             HeaderFormat::decode(&BASE64_STANDARD.decode(ENCODED_HEADER).unwrap()).unwrap();
 
-        assert_eq!(expected_header.encode(), decoded_header.encode());
+        assert_eq!(
+            expected_header.encode().unwrap(),
+            decoded_header.encode().unwrap()
+        );
     }
 }

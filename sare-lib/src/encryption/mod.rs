@@ -104,7 +104,7 @@ impl Encryptor {
             signature: None,
         };
 
-        output.write_all(&header.encode())?;
+        output.write_all(&header.encode()?)?;
 
         encryptor.encrypt(&mut data, &mut output)?;
 
@@ -189,7 +189,7 @@ impl Encryptor {
         let plaintext_checksum = Self::checksum(&mut data)?;
         data.seek(SeekFrom::Start(input_position))?;
 
-        let unsigned_header_bytes = unsigned_header.encode();
+        let unsigned_header_bytes = unsigned_header.encode()?;
         let signed_message = merge_signed_message(&unsigned_header_bytes, &plaintext_checksum);
         let signature = signing::Signing::new(self.0.clone())
             .sign_detached(&signed_message)?
@@ -198,7 +198,7 @@ impl Encryptor {
         let mut header = unsigned_header;
         header.signature = Some(signature);
 
-        output.write_all(&header.encode())?;
+        output.write_all(&header.encode()?)?;
 
         encryptor.encrypt(&mut data, &mut output)?;
 
