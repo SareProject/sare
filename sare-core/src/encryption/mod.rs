@@ -266,7 +266,9 @@ impl Encryptor {
             )?;
 
             for (frame, tag) in batch[..full_frames * AEAD_BUFFER_LEN]
-                .chunks_exact(AEAD_BUFFER_LEN)
+                .as_chunks::<AEAD_BUFFER_LEN>()
+                .0
+                .iter()
                 .zip(tags.iter())
             {
                 output.write_all(frame)?;
@@ -323,7 +325,12 @@ fn encrypt_frames(
         1
     };
     if thread_count == 1 {
-        for (index, frame) in batch.chunks_exact_mut(AEAD_BUFFER_LEN).enumerate() {
+        for (index, frame) in batch
+            .as_chunks_mut::<AEAD_BUFFER_LEN>()
+            .0
+            .iter_mut()
+            .enumerate()
+        {
             let frame_position = frame_position(first_position, index)?;
             tags[index] = stream::encrypt_next_detached(aead, nonce, frame_position, frame)?.into();
         }
@@ -345,7 +352,12 @@ fn encrypt_frames(
             let chunk_frames = chunk.len() as u32 / AEAD_BUFFER_LEN as u32;
 
             workers.push(scope.spawn(move || -> Result<(), EncryptionError> {
-                for (index, frame) in chunk.chunks_exact_mut(AEAD_BUFFER_LEN).enumerate() {
+                for (index, frame) in chunk
+                    .as_chunks_mut::<AEAD_BUFFER_LEN>()
+                    .0
+                    .iter_mut()
+                    .enumerate()
+                {
                     let frame_position = frame_position(position, index)?;
                     tags[index] =
                         stream::encrypt_next_detached(aead, nonce, frame_position, frame)?.into();

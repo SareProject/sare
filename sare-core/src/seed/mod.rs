@@ -32,7 +32,7 @@ impl Seed {
     }
 
     pub fn to_mnemonic(&self) -> SecretString {
-        let seed_chunks: Vec<&[u8]> = self.raw_seed.expose_secret().chunks_exact(32).collect();
+        let seed_chunks = self.raw_seed.expose_secret().as_chunks::<32>().0;
 
         let mut mnemonic_phrase: String = String::new();
 
@@ -52,7 +52,7 @@ impl Seed {
 
         let mut raw_seed_buffer: Vec<u8> = Vec::new();
 
-        for phrase in phrase_seperated.chunks_exact(24) {
+        for phrase in phrase_seperated.as_chunks::<24>().0 {
             let mnemonic = Mnemonic::from_phrase(&phrase.join(" "), Language::English);
 
             if let Ok(mnemonic_parsed) = mnemonic {
