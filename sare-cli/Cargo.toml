@@ -1,6 +1,6 @@
 [package]
 name = "sare-cli"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2024"
 
 authors = ["Zola Gonano <zolagonano@protonmail.com>", "Sare Project"]
@@ -38,7 +38,7 @@ pretty_env_logger = "0.6.0"
 read-stdin = "1.1.1"
 rpassword = "7.5.5"
 rand = "0.10.5"
-sare-lib = { version = "0.2.1", default-features = false }
+sare-lib = { version = "0.3.0", default-features = false }
 secrecy = "0.10.3"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
