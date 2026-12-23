@@ -67,8 +67,8 @@ impl RecipientCommand {
     }
 
     fn add_recipient(&self, add: &AddRecipient) -> Result<(), SareCLIError> {
-        let pem_content = fs::read_to_string(&add.key)?;
-        let mut recipient_key = SharedPublicKey::from_pem(pem_content)?;
+        let key = fs::read(&add.key)?;
+        let mut recipient_key = SharedPublicKey::import(&key)?;
         if let Some(path) = &add.validation_cert {
             recipient_key
                 .attach_validation_certificate(Certificate::import(fs::File::open(path)?)?)?;
@@ -80,7 +80,7 @@ impl RecipientCommand {
         let fullchain_fingerprint = hex::encode_upper(recipient_fingerprint_bytes);
 
         let mut recipient_buffer = Cursor::new(Vec::new());
-        recipient_key.export(recipient_buffer.get_mut())?;
+        recipient_key.export_armored(recipient_buffer.get_mut())?;
 
         let is_key_verified =
             if let Some(verification_certificate) = recipient_key.validation_certificate.as_ref() {

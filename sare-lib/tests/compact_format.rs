@@ -36,7 +36,14 @@ fn public_keys_are_small_binary_versioned_and_keep_legacy_fingerprints() {
     let master = key();
     let fullchain = master.get_fullchain_public_key();
     let legacy = bson::ser::serialize_to_vec(&fullchain).unwrap();
+    let binary = fullchain.encode().unwrap();
+    let decoded = FullChainPublicKeyFormat::decode(&binary).unwrap();
+    assert_eq!(
+        decoded.calculate_fingerprint(),
+        fullchain.calculate_fingerprint()
+    );
     let compact = fullchain.encode_bson();
+    assert!(binary.len() < compact.len());
     let wire = document(&compact);
     assert_eq!(
         wire.get_i64("format_version")
@@ -134,7 +141,7 @@ fn certificates_are_separate_compact_and_deduplicate_signer_keys() {
         .attach_validation_certificate(certificate.clone())
         .unwrap();
     let mut public_pem = Vec::new();
-    shared.export(&mut public_pem).unwrap();
+    shared.export_armored(&mut public_pem).unwrap();
     assert_eq!(sare_core::pem::parse_many(&public_pem).unwrap().len(), 1);
     assert!(
         SharedPublicKey::from_pem(String::from_utf8(public_pem).unwrap())

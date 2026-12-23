@@ -63,8 +63,11 @@ impl EncodablePublic for SignaturePublicKeyFormat {
     fn decode_pem(pem_public_key: &str) -> Result<Self, FormatError> {
         let pem = pem::parse(pem_public_key)?;
 
-        let bson_data = pem.contents();
-        Self::decode_bson(bson_data)
+        if sare_format::has_prefix(pem.contents()) {
+            Self::decode(pem.contents())
+        } else {
+            Self::decode_bson(pem.contents())
+        }
     }
 }
 
@@ -113,8 +116,11 @@ impl EncodablePublic for EncryptionPublicKeyFormat {
     fn decode_pem(pem_public_key: &str) -> Result<Self, FormatError> {
         let pem = pem::parse(pem_public_key)?;
 
-        let bson_data = pem.contents();
-        Self::decode_bson(bson_data)
+        if sare_format::has_prefix(pem.contents()) {
+            Self::decode(pem.contents())
+        } else {
+            Self::decode_bson(pem.contents())
+        }
     }
 }
 
@@ -145,8 +151,11 @@ impl EncodablePublic for FullChainPublicKeyFormat {
     fn decode_pem(pem_public_key: &str) -> Result<Self, FormatError> {
         let pem = pem::parse(pem_public_key)?;
 
-        let bson_data = pem.contents();
-        Self::decode_bson(bson_data)
+        if sare_format::has_prefix(pem.contents()) {
+            Self::decode(pem.contents())
+        } else {
+            Self::decode_bson(pem.contents())
+        }
     }
 }
 

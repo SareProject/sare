@@ -292,14 +292,14 @@ impl MasterKey {
     pub fn export_signature_public<W: Write>(&self, mut output: W) -> Result<(), SareError> {
         let signature_public_key = self.get_signing_public_key();
 
-        output.write_all(signature_public_key.encode_pem().as_bytes())?;
+        output.write_all(&signature_public_key.encode()?)?;
         Ok(())
     }
 
     pub fn export_encryption_public<W: Write>(&self, mut output: W) -> Result<(), SareError> {
         let encryption_public_key = self.get_encryption_public_key();
 
-        output.write_all(encryption_public_key.encode_pem().as_bytes())?;
+        output.write_all(&encryption_public_key.encode()?)?;
         Ok(())
     }
 
@@ -316,7 +316,7 @@ impl MasterKey {
     pub fn export_public<W: Write>(&self, mut output: W) -> Result<[u8; 32], SareError> {
         let fullchain_public_key = self.get_fullchain_public_key();
 
-        output.write_all(fullchain_public_key.encode_pem().as_bytes())?;
+        output.write_all(&fullchain_public_key.encode()?)?;
         Ok(fullchain_public_key.calculate_fingerprint())
     }
 
@@ -347,6 +347,26 @@ impl SharedPublicKey {
         }
     }
 
+    pub fn import(data: &[u8]) -> Result<Self, SareError> {
+        if sare_core::format::wire::has_prefix(data) {
+            return Ok(Self::new(FullChainPublicKeyFormat::decode(data)?, None));
+        }
+        Self::from_pem(
+            std::str::from_utf8(data)
+                .map_err(|e| SareError::Unexpected(e.to_string()))?
+                .to_owned(),
+        )
+    }
+
+    pub fn export_armored<W: Write>(&self, mut output: W) -> Result<(), SareError> {
+        let block = pem::Pem::new(
+            FULLCHAIN_PUBLIC_KEY_PEM_TAG,
+            self.fullchain_public_key.encode()?,
+        );
+        output.write_all(pem::encode(&block).as_bytes())?;
+        Ok(())
+    }
+
     pub fn from_pem(pem_data: String) -> Result<Self, SareError> {
         // Parse all PEM blocks at once
         let all_pems =
@@ -359,7 +379,11 @@ impl SharedPublicKey {
             match block.tag() {
                 sare_core::format::keys::FULLCHAIN_PUBLIC_KEY_PEM_TAG => {
                     fullchain_public_key =
-                        Some(FullChainPublicKeyFormat::decode_bson(block.contents())?);
+                        Some(if sare_core::format::wire::has_prefix(block.contents()) {
+                            FullChainPublicKeyFormat::decode(block.contents())?
+                        } else {
+                            FullChainPublicKeyFormat::decode_bson(block.contents())?
+                        });
                 }
                 sare_core::format::certificate::VALIDATION_PEM_TAG => {
                     validation_certificate = Some(Certificate::decode_bson(block.contents())?)
@@ -381,7 +405,7 @@ impl SharedPublicKey {
     pub fn export<W: Write>(&self, mut output: W) -> Result<[u8; 32], SareError> {
         let fullchain_public_key = &self.fullchain_public_key;
 
-        output.write_all(fullchain_public_key.encode_pem().as_bytes())?;
+        output.write_all(&fullchain_public_key.encode()?)?;
 
         Ok(fullchain_public_key.calculate_fingerprint())
     }

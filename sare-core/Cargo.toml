@@ -16,6 +16,7 @@ categories = ["cryptography", "command-line-utilities", "development-tools"]
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [dependencies]
+sare-format = { path = "../sare-format", version = "0.1.0" }
 aead = "0.6.1"
 aes-kw = "0.3.1"
 bson = { version = "3.1.0", features = ["serde"] }

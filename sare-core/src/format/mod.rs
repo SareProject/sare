@@ -7,6 +7,8 @@ pub mod error;
 pub mod header;
 pub mod keys;
 pub mod signature;
+pub mod v4;
+pub use sare_format as wire;
 
 use error::*;
 

@@ -307,7 +307,8 @@ impl MasterkeyCommand {
 
         // Export public key
         let mut public_buffer = Cursor::new(Vec::new());
-        masterkey.export_public(&mut public_buffer)?;
+        sare_lib::keys::SharedPublicKey::new(masterkey.get_fullchain_public_key(), None)
+            .export_armored(&mut public_buffer)?;
         let validation = if let Some(issuer_id) = &generate.validation_issuer {
             let issuer_masterkey =
                 common::get_master_key_from_cli(&Some(issuer_id.to_ascii_uppercase()))?;

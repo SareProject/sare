@@ -50,3 +50,9 @@ impl From<PemError> for FormatError {
         FormatError::FailedToDecode(ErrSection::PEM(err))
     }
 }
+
+impl From<sare_format::Error> for FormatError {
+    fn from(err: sare_format::Error) -> Self {
+        Self::InvalidHeader(err.to_string())
+    }
+}

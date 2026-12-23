@@ -1365,6 +1365,7 @@ dependencies = [
  "pem",
  "rand 0.10.5",
  "rand_core 0.6.4",
+ "sare-format",
  "scrypt",
  "secrecy",
  "serde",

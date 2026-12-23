@@ -23,9 +23,7 @@ fn generate_masterkey() -> MasterKey {
 fn shared_public_key(masterkey: &MasterKey) -> SharedPublicKey {
     let mut buffer = Cursor::new(Vec::new());
     masterkey.export_public(&mut buffer).unwrap();
-    let pem = String::from_utf8(buffer.into_inner()).unwrap();
-
-    SharedPublicKey::from_pem(pem).unwrap()
+    SharedPublicKey::import(buffer.get_ref()).unwrap()
 }
 
 /// SARE-01 and SARE-02: a file encrypted for a recipient must decrypt
@@ -611,17 +609,15 @@ fn mallorys_self_signed_certificate_does_not_verify() {
 /// SARE-09: export_encryption_public must export the encryption key
 #[test]
 fn export_encryption_public_exports_the_encryption_key() {
-    use sare_lib::keys::EncodablePublic;
-
     let masterkey = generate_masterkey();
 
     let mut exported = Cursor::new(Vec::new());
     masterkey.export_encryption_public(&mut exported).unwrap();
-    let exported_pem = String::from_utf8(exported.into_inner()).unwrap();
-
-    let expected_pem = masterkey.get_encryption_public_key().encode_pem();
-
-    assert_eq!(expected_pem, exported_pem);
+    let decoded = sare_lib::keys::EncryptionPublicKeyFormat::decode(exported.get_ref()).unwrap();
+    assert_eq!(
+        decoded.kem_public_key,
+        masterkey.get_encryption_public_key().kem_public_key
+    );
 }
 
 /// The master key must survive a full export/import roundtrip
