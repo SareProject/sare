@@ -1,5 +1,6 @@
 use std::io::Cursor;
 
+use sare_format::{Error, Field::*, Object};
 use serde::{Deserialize, Serialize};
 
 use crate::format::EncodablePublic;
@@ -48,6 +49,74 @@ struct SignatureEnvelopeV3 {
 }
 
 impl SignatureFormat {
+    pub fn encode_v4(&self, kind: Object) -> Result<Vec<u8>, FormatError> {
+        let key = self
+            .fullchain_public_key
+            .as_ref()
+            .ok_or(Error::InvalidField)?;
+        let metadata = self
+            .signature_metadata
+            .as_ref()
+            .ok_or(Error::InvalidField)?;
+        if !self.matches_signer(key, metadata)
+            || self.ec_signature.len() != 64
+            || self.pq_signature.len() != metadata.pq_algorithm.signature_length()
+        {
+            return Err(Error::InvalidField.into());
+        }
+        let encoded_key = key.encode()?;
+        let mut fields = vec![
+            Bytes(1, &encoded_key),
+            Bytes(2, &self.ec_signature),
+            Bytes(3, &self.pq_signature),
+        ];
+        match (kind, self.message.as_deref()) {
+            (Object::DetachedSignature, None) => {}
+            (Object::Certificate, Some(payload)) => fields.push(Bytes(4, payload)),
+            (Object::AttachedSignature, Some(message)) => {
+                fields.push(Number(4, message.len() as u64));
+                let mut encoded = kind.encode(&fields)?;
+                encoded.extend_from_slice(message);
+                return Ok(encoded);
+            }
+            _ => return Err(Error::InvalidField.into()),
+        }
+        Ok(kind.encode(&fields)?)
+    }
+
+    pub fn decode_v4(kind: Object, input: &[u8]) -> Result<Self, FormatError> {
+        let (fields, tail) = kind.split(input)?;
+        let [Bytes(1, key), Bytes(2, ec), Bytes(3, pq), rest @ ..] = fields.as_slice() else {
+            return Err(Error::InvalidField.into());
+        };
+        let key = FullChainPublicKeyFormat::decode(key)?;
+        let signing = &key.signature_public_key;
+        if ec.len() != 64 || pq.len() != signing.pq_algorithm.signature_length() {
+            return Err(Error::InvalidLength.into());
+        }
+        let message = match (kind, rest) {
+            (Object::DetachedSignature, []) if tail.is_empty() => None,
+            (Object::Certificate, [Bytes(4, payload)]) if tail.is_empty() => Some(payload.to_vec()),
+            (Object::AttachedSignature, [Number(4, length)]) if *length == tail.len() as u64 => {
+                Some(tail.to_vec())
+            }
+            _ => return Err(Error::InvalidField.into()),
+        };
+        Ok(Self {
+            signature_metadata: Some(SignatureMetadataFormat {
+                ec_algorithm: signing.ec_algorithm,
+                pq_algorithm: signing.pq_algorithm,
+            }),
+            ec_public_key: signing.ec_public_key.clone(),
+            pq_public_key: signing.pq_public_key.clone(),
+            ec_signature: ec.to_vec(),
+            pq_signature: pq.to_vec(),
+            message,
+            fullchain_fingerprint: key.calculate_fingerprint(),
+            fullchain_public_key: Some(key),
+        })
+    }
+
     pub fn matches_signer(
         &self,
         key: &FullChainPublicKeyFormat,
@@ -136,6 +205,15 @@ impl SignatureHeaderFormat {
     }
 
     pub fn try_encode_with_magic_byte(&self) -> Result<Vec<u8>, FormatError> {
+        if self.version == sare_format::VERSION {
+            return self
+                .signature
+                .encode_v4(if self.signature.message.is_some() {
+                    Object::AttachedSignature
+                } else {
+                    Object::DetachedSignature
+                });
+        }
         let mut header: Vec<u8> = Vec::new();
         header.extend(SIGNATURE_MAGIC_BYTE);
         header.extend(self.version.to_le_bytes());
@@ -155,6 +233,17 @@ impl SignatureHeaderFormat {
     }
 
     pub fn decode_with_magic_byte(signature_header: &[u8]) -> Result<Self, FormatError> {
+        if sare_format::has_prefix(signature_header) {
+            let kind = if Object::AttachedSignature.matches(signature_header) {
+                Object::AttachedSignature
+            } else {
+                Object::DetachedSignature
+            };
+            return Ok(Self {
+                version: sare_format::VERSION,
+                signature: SignatureFormat::decode_v4(kind, signature_header)?,
+            });
+        }
         let mut cursor = 0;
 
         if !Self::verify_magic_bytes(signature_header, &mut cursor)? {

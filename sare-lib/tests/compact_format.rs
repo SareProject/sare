@@ -330,7 +330,10 @@ fn compact_signatures_preserve_identity_and_read_legacy_files() {
     let signer = Signing::new(master);
     let message = b"message";
     let mut detached = signer.sign_detached(message).unwrap();
+    let binary = detached.try_encode_with_magic_byte().unwrap();
+    detached.version = 3;
     let compact = detached.try_encode_with_magic_byte().unwrap();
+    assert!(binary.len() < compact.len());
     assert_eq!(&compact[..12], b"SARESIGN\x03\0\0\0");
     let wire = document(&compact[12..]);
     assert_eq!(wire.len(), 2);
@@ -345,25 +348,23 @@ fn compact_signatures_preserve_identity_and_read_legacy_files() {
     detached.version = 2;
     let legacy = detached.encode_with_magic_byte();
     assert!(compact.len() * 10 < legacy.len());
-    for bytes in [&compact, &legacy] {
+    for bytes in [&binary, &compact, &legacy] {
         let decoded = SignatureHeaderFormat::decode_with_magic_byte(bytes).unwrap();
         assert!(Signing::verify_with_public_keys(&decoded, message, &public).unwrap());
         assert!(!Signing::verify_detached(&decoded, b"changed").unwrap());
     }
 
-    for message in [b"".as_slice(), b"\0\xffbinary"] {
+    for message in [b"".as_slice(), b"\0\xffbinary", &[42; 70000]] {
         let attached = signer
             .sign_attached(message)
             .unwrap()
             .encode_with_magic_byte();
-        assert_eq!(
-            document(&attached[12..])
-                .get_binary_generic("message")
-                .unwrap(),
-            message
-        );
         let decoded = SignatureHeaderFormat::decode_with_magic_byte(&attached).unwrap();
+        assert_eq!(decoded.signature.message.as_deref(), Some(message));
         assert!(Signing::verify_attached(&decoded).unwrap());
+        assert!(
+            SignatureHeaderFormat::decode_with_magic_byte(&attached[..attached.len() - 1]).is_err()
+        );
     }
 }
 
@@ -371,8 +372,8 @@ fn compact_signatures_preserve_identity_and_read_legacy_files() {
 fn compact_signatures_reject_invalid_versions_and_conflicting_identity() {
     let mut signed = Signing::new(key()).sign_detached(b"test").unwrap();
     let mut bytes = signed.encode_with_magic_byte();
-    for version in [0u32, 2, 4] {
-        bytes[8..12].copy_from_slice(&version.to_le_bytes());
+    for version in [0, 2, 5] {
+        bytes[5] = version;
         assert!(SignatureHeaderFormat::decode_with_magic_byte(&bytes).is_err());
     }
     signed.signature.fullchain_fingerprint[0] ^= 1;

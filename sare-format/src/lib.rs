@@ -54,6 +54,10 @@ pub fn has_prefix(input: &[u8]) -> bool {
 }
 
 impl Object {
+    pub fn matches(self, input: &[u8]) -> bool {
+        input.starts_with(&self.magic())
+    }
+
     fn magic(self) -> [u8; 8] {
         [b'S', b'A', b'R', b'E', 0, VERSION as u8, self as u8, b'\n']
     }
