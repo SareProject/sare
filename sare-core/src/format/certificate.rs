@@ -1,3 +1,4 @@
+use crate::format::wire;
 #[cfg(feature = "legacy-bson")]
 mod legacy;
 
@@ -84,7 +85,7 @@ pub struct CertificateFormat {
 
 impl CertificateFormat {
     pub fn encode(&self) -> Result<Vec<u8>, super::FormatError> {
-        use sare_format::Field::*;
+        use crate::format::wire::Field::*;
         let mut fields = vec![Text(1, &self.issuer.name), Text(2, &self.issuer.email)];
         if let Some(expiry) = self.expiry_date {
             fields.push(Number(3, expiry));
@@ -107,12 +108,12 @@ impl CertificateFormat {
                 ),
             ]),
         }
-        Ok(sare_format::encode(&fields)?)
+        Ok(wire::encode(&fields)?)
     }
 
     pub fn decode(input: &[u8]) -> Result<Self, super::FormatError> {
-        use sare_format::{Error, Field::*};
-        let fields = sare_format::Fields::decode(input)?;
+        use crate::format::wire::{Error, Field::*};
+        let fields = wire::Fields::decode(input)?;
         let [Text(1, name), Text(2, email), body @ ..] = fields.as_slice() else {
             return Err(Error::InvalidField.into());
         };

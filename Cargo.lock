@@ -1402,12 +1402,12 @@ dependencies = [
  "fn-dsa 0.3.0",
  "fn-dsa 0.4.0",
  "hkdf",
+ "minicbor",
  "ml-dsa",
  "ml-kem",
  "pem",
  "rand 0.10.5",
  "rand_core 0.6.4",
- "sare-format",
  "scrypt",
  "secrecy",
  "serde",
@@ -1418,13 +1418,6 @@ dependencies = [
  "slh-dsa",
  "tiny-bip39",
  "zeroize",
-]
-
-[[package]]
-name = "sare-format"
-version = "0.1.0"
-dependencies = [
- "minicbor",
 ]
 
 [[package]]

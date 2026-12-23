@@ -2,7 +2,7 @@
 
 use libfuzzer_sys::fuzz_target;
 use sare_core::format::header::HeaderFormat;
-use sare_format::Object;
+use sare_core::format::wire::Object;
 
 fuzz_target!(|data: &[u8]| {
     for kind in [

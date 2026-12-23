@@ -1,3 +1,4 @@
+use crate::format::wire;
 use serde::{Deserialize, Serialize};
 
 use crate::encryption::EncryptionAlgorithm;
@@ -33,13 +34,13 @@ pub struct PKDFMetadataFormat {
 
 impl PKDFMetadataFormat {
     pub fn encode(&self) -> Result<Vec<u8>, super::FormatError> {
-        use sare_format::Field::*;
+        use crate::format::wire::Field::*;
         self.validate()?;
         let (id, cost, work, parallelism) = match self.pkdf_algorithm {
             PKDFAlgorithm::Scrypt(log_n, r, p) => (1, u32::from(log_n), r, p),
             PKDFAlgorithm::Argon2id(memory_kib, passes, lanes) => (2, memory_kib, passes, lanes),
         };
-        Ok(sare_format::encode(&[
+        Ok(wire::encode(&[
             Number(1, id),
             Bytes(2, &self.pkdf_salt),
             Number(3, cost.into()),
@@ -49,8 +50,8 @@ impl PKDFMetadataFormat {
     }
 
     pub fn decode(input: &[u8]) -> Result<Self, super::FormatError> {
-        use sare_format::{Error, Field::*};
-        let fields = sare_format::Fields::decode(input)?;
+        use crate::format::wire::{Error, Field::*};
+        let fields = wire::Fields::decode(input)?;
         let [
             Number(1, id),
             Bytes(2, salt),
@@ -88,7 +89,7 @@ impl PKDFMetadataFormat {
 
     fn validate(&self) -> Result<(), super::FormatError> {
         if self.pkdf_salt.len() != PKDF_SALT_LEN {
-            return Err(sare_format::Error::InvalidLength.into());
+            return Err(wire::Error::InvalidLength.into());
         }
         self.pkdf_algorithm
             .validate()
@@ -99,8 +100,8 @@ impl PKDFMetadataFormat {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::format::wire::Field::*;
     use crate::kdf::{KDF, PKDF};
-    use sare_format::Field::*;
 
     #[test]
     fn argon2id_rejects_unsupported_costs_before_derivation() {
@@ -112,7 +113,7 @@ mod tests {
             (262144, 16, 1),
             (u64::MAX, 1, 1),
         ] {
-            let bytes = sare_format::encode(&[
+            let bytes = wire::encode(&[
                 Number(1, 2),
                 Bytes(2, &[0; 16]),
                 Number(3, memory),
@@ -134,7 +135,7 @@ mod tests {
         assert_eq!(decoded.pkdf_salt.len(), 16);
         assert_eq!(decoded.pkdf_salt, metadata.pkdf_salt);
         for length in [0, 8, 15, 17] {
-            let bytes = sare_format::encode(&[
+            let bytes = wire::encode(&[
                 Number(1, 1),
                 Bytes(2, &vec![0; length]),
                 Number(3, 17),

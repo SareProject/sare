@@ -1,3 +1,4 @@
+use crate::format::wire;
 use std::fmt;
 
 #[cfg(feature = "legacy-bson")]
@@ -55,8 +56,8 @@ impl From<PemError> for FormatError {
     }
 }
 
-impl From<sare_format::Error> for FormatError {
-    fn from(err: sare_format::Error) -> Self {
+impl From<wire::Error> for FormatError {
+    fn from(err: wire::Error) -> Self {
         Self::InvalidHeader(err.to_string())
     }
 }

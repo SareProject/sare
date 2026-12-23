@@ -1,7 +1,6 @@
 [workspace]
 resolver = "2"
 members = [
-    "sare-format",
     "sare-core",
     "sare-lib",
     "sare-cli",

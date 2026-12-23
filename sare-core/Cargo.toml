@@ -20,7 +20,7 @@ default = []
 legacy-bson = ["dep:bson"]
 
 [dependencies]
-sare-format = { path = "../sare-format", version = "0.1.0" }
+minicbor = { version = "2.3.1", features = ["alloc"] }
 aead = "0.6.1"
 aes-kw = "0.3.1"
 argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "zeroize"] }

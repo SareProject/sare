@@ -11,7 +11,7 @@ pub mod header;
 pub mod keys;
 pub mod signature;
 pub mod v4;
-pub use sare_format as wire;
+pub mod wire;
 
 use error::*;
 

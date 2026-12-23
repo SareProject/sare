@@ -2,12 +2,13 @@ use super::{FormatError, HeaderFormat, HeaderMetadataFormat};
 use crate::encryption::{EncryptionAlgorithm, XCHACHA20POLY1305_NONCE_LEN};
 use crate::format::encryption::{EncryptionMetadataFormat, KEMMetadataFormat, PKDFMetadataFormat};
 use crate::format::signature::{SignatureFormat, SignatureMetadataFormat};
+use crate::format::wire;
+use crate::format::wire::{Error, Field::*, Fields, Object};
 use crate::hybrid_kem::{
     DHAlgorithm, KEMAlgorithm, MLKEM768_CIPHERTEXT_LEN, X25519_PUBLIC_KEY_LEN,
 };
 use crate::hybrid_sign::{ECAlgorithm, PQAlgorithm};
 use crate::kdf::{HKDF_SALT_LEN, HKDFAlgorithm};
-use sare_format::{Error, Field::*, Fields, Object};
 
 impl HeaderMetadataFormat {
     fn encode_v4(&self) -> Result<Vec<u8>, FormatError> {
@@ -48,7 +49,7 @@ impl HeaderMetadataFormat {
             }
             _ => return Err(Error::InvalidField.into()),
         }
-        Ok(sare_format::encode(&fields)?)
+        Ok(wire::encode(&fields)?)
     }
 
     fn decode_v4(input: &[u8]) -> Result<Self, FormatError> {
@@ -137,7 +138,7 @@ impl HeaderFormat {
             _ => return Err(Error::InvalidField.into()),
         };
         Ok(Self {
-            version: sare_format::VERSION,
+            version: wire::VERSION,
             metadata,
             signature,
         })

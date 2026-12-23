@@ -1,7 +1,8 @@
+use crate::format::wire;
 #[cfg(feature = "legacy-bson")]
 use std::io::Cursor;
 
-use sare_format::{Error, Field::*, Object};
+use crate::format::wire::{Error, Field::*, Object};
 use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "legacy-bson")]
@@ -216,7 +217,7 @@ impl SignatureHeaderFormat {
     }
 
     pub fn try_encode_with_magic_byte(&self) -> Result<Vec<u8>, FormatError> {
-        if self.version == sare_format::VERSION {
+        if self.version == wire::VERSION {
             return self
                 .signature
                 .encode_v4(if self.signature.message.is_some() {
@@ -246,19 +247,19 @@ impl SignatureHeaderFormat {
         }
         #[cfg(not(feature = "legacy-bson"))]
         {
-            Err(sare_format::Error::InvalidPrefix.into())
+            Err(wire::Error::InvalidPrefix.into())
         }
     }
 
     pub fn decode_with_magic_byte(signature_header: &[u8]) -> Result<Self, FormatError> {
-        if sare_format::has_prefix(signature_header) {
+        if wire::has_prefix(signature_header) {
             let kind = if Object::AttachedSignature.matches(signature_header) {
                 Object::AttachedSignature
             } else {
                 Object::DetachedSignature
             };
             return Ok(Self {
-                version: sare_format::VERSION,
+                version: wire::VERSION,
                 signature: SignatureFormat::decode_v4(kind, signature_header)?,
             });
         }
@@ -291,7 +292,7 @@ impl SignatureHeaderFormat {
         }
         #[cfg(not(feature = "legacy-bson"))]
         {
-            Err(sare_format::Error::InvalidPrefix.into())
+            Err(wire::Error::InvalidPrefix.into())
         }
     }
 }

@@ -733,12 +733,12 @@ dependencies = [
  "fn-dsa 0.3.0",
  "fn-dsa 0.4.0",
  "hkdf",
+ "minicbor",
  "ml-dsa",
  "ml-kem",
  "pem",
  "rand",
  "rand_core 0.6.4",
- "sare-format",
  "scrypt",
  "secrecy",
  "serde",
@@ -752,19 +752,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "sare-format"
-version = "0.1.0"
-dependencies = [
- "minicbor",
-]
-
-[[package]]
 name = "sare-fuzz"
 version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
  "sare-core",
- "sare-format",
 ]
 
 [[package]]
