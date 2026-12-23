@@ -201,6 +201,63 @@ pub struct SecretKeyFormat {
 }
 
 impl SecretKeyFormat {
+    pub fn encode_armored(&self) -> Result<SecretString, FormatError> {
+        use crate::encryption::EncryptionAlgorithm;
+        use sare_format::{Error, Field::*, Object};
+        let mut fields = vec![Number(1, self.pq_algorithm.suite()), Number(2, 1)];
+        let params;
+        let seed = self.master_seed.expose_secret();
+        match &self.encryption_metadata {
+            None if seed.len() == 128 => fields.push(Number(3, 0)),
+            Some(EncryptionMetadataFormat {
+                encryption_algorithm: EncryptionAlgorithm::AES256KW,
+                pkdf_metadata: Some(pkdf),
+                kem_metadata: None,
+                nonce: None,
+            }) if seed.len() == 136 => {
+                params = pkdf.encode()?;
+                fields.extend([Number(3, 1), Bytes(4, &params)]);
+            }
+            _ => return Err(Error::InvalidField.into()),
+        }
+        let mut bytes = Object::MasterKey.encode(&fields)?;
+        bytes.extend_from_slice(seed);
+        let pem = pem::Pem::new(MASTER_KEY_PEM_TAG, bytes);
+        let encoded = SecretString::from(pem::encode(&pem));
+        zeroize::Zeroize::zeroize(&mut pem.into_contents());
+        Ok(encoded)
+    }
+
+    fn decode_v4(input: &[u8]) -> Result<Self, FormatError> {
+        use super::encryption::PKDFMetadataFormat;
+        use crate::encryption::EncryptionAlgorithm;
+        use sare_format::{Error, Field::*, Object};
+        let (fields, seed) = Object::MasterKey.split(input)?;
+        let [Number(1, suite), Number(2, 1), protection @ ..] = fields.as_slice() else {
+            return Err(Error::InvalidField.into());
+        };
+        let encryption_metadata = match protection {
+            [Number(3, 0)] if seed.len() == 128 => None,
+            [Number(3, 1), Bytes(4, params)] if seed.len() == 136 => {
+                Some(EncryptionMetadataFormat {
+                    encryption_algorithm: EncryptionAlgorithm::AES256KW,
+                    pkdf_metadata: Some(PKDFMetadataFormat::decode(params)?),
+                    kem_metadata: None,
+                    nonce: None,
+                })
+            }
+            _ => return Err(Error::InvalidField.into()),
+        };
+        Ok(Self {
+            pq_algorithm: PQAlgorithm::from_suite(*suite)?,
+            ec_algorithm: ECAlgorithm::Ed25519,
+            dh_algorithm: DHAlgorithm::X25519,
+            kem_algorithm: KEMAlgorithm::MLKEM768,
+            master_seed: SecretBox::new(seed.into()),
+            encryption_metadata,
+        })
+    }
+
     pub fn calculate_fingerprint(master_seed: SecretBox<[u8]>) -> Vec<u8> {
         let mut hasher = Sha256::new();
         hasher.update(master_seed.expose_secret());
@@ -232,9 +289,15 @@ impl EncodableSecret for SecretKeyFormat {
     fn decode_pem(pem_master_key: SecretString) -> Result<Self, FormatError> {
         let pem = pem::parse(pem_master_key.expose_secret())?;
 
-        let bson_data = SecretBox::new(pem.into_contents().into());
-
-        Self::decode_bson(&bson_data)
+        if pem.tag() != MASTER_KEY_PEM_TAG {
+            return Err(sare_format::Error::InvalidPrefix.into());
+        }
+        let data: SecretBox<[u8]> = SecretBox::new(pem.into_contents().into());
+        if sare_format::has_prefix(data.expose_secret()) {
+            Self::decode_v4(data.expose_secret())
+        } else {
+            Self::decode_bson(&data)
+        }
     }
 }
 

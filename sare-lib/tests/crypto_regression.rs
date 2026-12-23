@@ -867,6 +867,17 @@ fn masterkey_import_requires_a_passphrase_and_valid_seed_length() {
             let mut duplicate = Vec::new();
             use sare_lib::keys::EncodableSecret;
             use secrecy::ExposeSecret;
+            let armored = decoded.encode_armored().unwrap();
+            let imported = MasterKey::decode_pem(armored.expose_secret().as_bytes()).unwrap();
+            let key = MasterKey::import(
+                imported,
+                Some(SecretBox::new(b"passphrase".to_vec().into())),
+            )
+            .unwrap();
+            assert_eq!(
+                key.get_fullchain_public_fingerprint(),
+                masterkey.get_fullchain_public_fingerprint()
+            );
             duplicate.extend_from_slice(decoded.encode_pem().expose_secret().as_bytes());
             assert!(
                 MasterKey::import(MasterKey::decode_pem(Cursor::new(duplicate)).unwrap(), None)

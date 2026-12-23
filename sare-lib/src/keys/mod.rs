@@ -122,11 +122,10 @@ impl MasterKey {
                     pkdf_algorithm: RECOMMENDED_PKDF_PARAMS,
                 };
 
-                // NOTE: Because length is exactly 32bytes and parsable into [u8; 32] KeyWrap won't return an error
-                let derived_key = pkdf.derive_key(32).unwrap();
-                let keywrap = KeyWrap::new(derived_key).unwrap();
+                let derived_key = pkdf.derive_key(32)?;
+                let keywrap = KeyWrap::new(derived_key)?;
 
-                let encrypted_seed = keywrap.wrap(self.master_seed.get_raw_seed()).unwrap();
+                let encrypted_seed = keywrap.wrap(self.master_seed.get_raw_seed())?;
 
                 let encryption_metadata = EncryptionMetadataFormat {
                     kem_metadata: None,
@@ -145,7 +144,12 @@ impl MasterKey {
                     encryption_metadata: Some(encryption_metadata),
                 };
 
-                output.write_all(secret_key_format.encode_pem().expose_secret().as_bytes())?;
+                output.write_all(
+                    secret_key_format
+                        .encode_armored()?
+                        .expose_secret()
+                        .as_bytes(),
+                )?;
             }
             None => {
                 // TODO: impl `From` in sare_core::format::keys
@@ -158,7 +162,12 @@ impl MasterKey {
                     encryption_metadata: None,
                 };
 
-                output.write_all(secret_key_format.encode_pem().expose_secret().as_bytes())?;
+                output.write_all(
+                    secret_key_format
+                        .encode_armored()?
+                        .expose_secret()
+                        .as_bytes(),
+                )?;
             }
         }
 
