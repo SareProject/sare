@@ -11,7 +11,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-sare-core = { path = "../sare-core", default-features = false }
+sare-core = { path = "../sare-core", version = "0.3.0", default-features = false }
 
 [[bin]]
 name = "decode"
