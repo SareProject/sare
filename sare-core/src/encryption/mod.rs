@@ -335,7 +335,7 @@ fn encrypt_frames(
     let chunk_len = frames_per_thread * AEAD_BUFFER_LEN;
     let mut position = first_position;
 
-    let result = thread::scope(|scope| -> Result<(), EncryptionError> {
+    thread::scope(|scope| -> Result<(), EncryptionError> {
         let mut workers = Vec::new();
 
         for (chunk, tags) in batch
@@ -364,9 +364,7 @@ fn encrypt_frames(
         }
 
         Ok(())
-    });
-
-    result
+    })
 }
 
 /// The STREAM position of frame `index` inside a batch that starts at
@@ -517,7 +515,7 @@ fn decrypt_frames(
     let plain_chunk_len = frames_per_thread * AEAD_BUFFER_LEN;
     let mut position = first_position;
 
-    let result = thread::scope(|scope| -> Result<(), EncryptionError> {
+    thread::scope(|scope| -> Result<(), EncryptionError> {
         let mut workers = Vec::new();
 
         for (encrypted_chunk, plain_chunk) in encrypted_batch
@@ -552,9 +550,7 @@ fn decrypt_frames(
         }
 
         Ok(())
-    });
-
-    result
+    })
 }
 
 /// Decrypt the frame at `index` inside the batches, the cipher text bytes of

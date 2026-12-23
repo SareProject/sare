@@ -2,7 +2,7 @@ pub mod error;
 
 use bip39::{Language, Mnemonic};
 use rand::Rng;
-use secrecy::{ExposeSecret, SecretString, SecretBox};
+use secrecy::{ExposeSecret, SecretBox, SecretString};
 use shake::{
     Shake256,
     digest::{ExtendableOutput, Update, XofReader},
@@ -151,18 +151,9 @@ mod tests {
         let child_seed_64bytes = master_seed.derive_64bytes_child_seed(None);
         let child_key = master_seed.derive_extended_child_key(96, None);
 
-        assert_eq!(
-            child_seed_32bytes.expose_secret(),
-            TEST_32BYTES_CHILD_SEED
-        );
-        assert_eq!(
-            child_seed_64bytes.expose_secret(),
-            TEST_64BYTES_CHILD_SEED
-        );
-        assert_eq!(
-            child_key.expose_secret(),
-            TEST_EXTENDED_CHILD_KEY
-        );
+        assert_eq!(child_seed_32bytes.expose_secret(), TEST_32BYTES_CHILD_SEED);
+        assert_eq!(child_seed_64bytes.expose_secret(), TEST_64BYTES_CHILD_SEED);
+        assert_eq!(child_key.expose_secret(), TEST_EXTENDED_CHILD_KEY);
     }
 
     #[test]
@@ -179,9 +170,6 @@ mod tests {
         let master_seed =
             Seed::from_mnemonic(&SecretString::from(TEST_MNEMONIC_PHRASE.to_string())).unwrap();
 
-        assert_eq!(
-            master_seed.get_raw_seed().expose_secret(),
-            TEST_RAW_SEED
-        );
+        assert_eq!(master_seed.get_raw_seed().expose_secret(), TEST_RAW_SEED);
     }
 }

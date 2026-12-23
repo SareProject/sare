@@ -134,7 +134,7 @@ impl MasterkeyCommand {
                 println!(
                     "   {} {} (expires: {})",
                     "Certificate issuer (not a trust verdict):".bright_green(),
-                    validation_data.certificate.issuer.to_string(),
+                    validation_data.certificate.issuer,
                     expiry_date
                 );
             } else {
@@ -274,7 +274,7 @@ impl MasterkeyCommand {
             println!(
                 "{} {} (expires: {})",
                 "Certificate issuer (not a trust verdict):".bright_green(),
-                validation_cert.certificate.issuer.to_string(),
+                validation_cert.certificate.issuer,
                 common::format_expiry_date(validation_cert.certificate.expiry_date)
             );
         }

@@ -33,9 +33,11 @@ impl Issuer {
             email: input[start + 1..end].trim().to_string(),
         })
     }
+}
 
-    pub fn to_string(&self) -> String {
-        format!("{} <{}>", self.name, self.email)
+impl std::fmt::Display for Issuer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} <{}>", self.name, self.email)
     }
 }
 
