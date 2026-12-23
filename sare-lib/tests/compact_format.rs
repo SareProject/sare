@@ -13,7 +13,7 @@ use sare_lib::{
 fn key() -> MasterKey {
     MasterKey::generate(
         HybridKEMAlgorithm::default(),
-        HybridSignAlgorithm::from_string("ED25519_FALCON512".into()),
+        "ED25519_FALCON512".parse::<HybridSignAlgorithm>().unwrap(),
     )
 }
 fn issuer() -> Issuer {

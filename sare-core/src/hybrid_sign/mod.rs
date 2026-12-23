@@ -1,8 +1,7 @@
 pub mod error;
 mod falcon;
 mod fndsa;
-mod legacy_sign;
-mod shrincs;
+mod slh;
 
 use crate::hybrid_sign::error::*;
 use crate::seed::Seed;
@@ -145,25 +144,22 @@ impl<'a> ECSignature<'a> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PQAlgorithm {
-    /// Legacy Dilithium: retained for existing keys and signatures.
-    Dilithium3,
     MLDSA65,
     /// Original round-3 Falcon-512 with fixed-size padded signatures, not FN-DSA.
     Falcon512,
     /// Draft fn-dsa 0.4 encoding, distinct from original Falcon.
     FNDSA512,
-    /// Experimental stateless SHRINCS (BIP 363 draft).
-    SHRINCS,
+    /// SLH-DSA-SHA2-128f (FIPS 205).
+    SLHDSASHA2128F,
 }
 
 impl ToString for PQAlgorithm {
     fn to_string(&self) -> String {
         match self {
-            Self::Dilithium3 => String::from("Dilithium3"),
             Self::MLDSA65 => String::from("MLDSA65"),
             Self::Falcon512 => String::from("Falcon512"),
             Self::FNDSA512 => String::from("FNDSA512"),
-            Self::SHRINCS => String::from("SHRINCS"),
+            Self::SLHDSASHA2128F => String::from("SLHDSASHA2128F"),
         }
     }
 }
@@ -178,9 +174,8 @@ impl PQKeyPair {
     pub fn from_seed(seed: &Seed, pq_algorithm: PQAlgorithm) -> Self {
         match pq_algorithm {
             PQAlgorithm::FNDSA512 => fndsa::keypair_from_seed(seed),
-            PQAlgorithm::SHRINCS => shrincs::keypair_from_seed(seed),
+            PQAlgorithm::SLHDSASHA2128F => slh::keypair_from_seed(seed),
             PQAlgorithm::Falcon512 => falcon::keypair_from_seed(seed),
-            PQAlgorithm::Dilithium3 => legacy_sign::keypair_from_seed(seed),
             PQAlgorithm::MLDSA65 => {
                 let child_seed = seed.derive_32bytes_child_seed(Some(MLDSA65_DOMAIN));
                 let ml_seed = Zeroizing::new(
@@ -244,8 +239,7 @@ impl<'a> PQSignature<'a> {
         match signature_algorithm {
             PQAlgorithm::Falcon512 => falcon::sign(self.keypair, message),
             PQAlgorithm::FNDSA512 => fndsa::sign(self.keypair, message),
-            PQAlgorithm::SHRINCS => shrincs::sign(self.keypair, message),
-            PQAlgorithm::Dilithium3 => legacy_sign::sign(&self.keypair.secret_key, message),
+            PQAlgorithm::SLHDSASHA2128F => slh::sign(self.keypair, message),
             PQAlgorithm::MLDSA65 => {
                 let seed = Zeroizing::new(
                     ml_dsa::Seed::try_from(self.keypair.secret_key.expose_secret())
@@ -270,8 +264,7 @@ impl<'a> PQSignature<'a> {
         match signature_algorithm {
             PQAlgorithm::Falcon512 => falcon::verify(public_key, message, signature),
             PQAlgorithm::FNDSA512 => fndsa::verify(public_key, message, signature),
-            PQAlgorithm::SHRINCS => shrincs::verify(public_key, message, signature),
-            PQAlgorithm::Dilithium3 => legacy_sign::verify(public_key, message, signature),
+            PQAlgorithm::SLHDSASHA2128F => slh::verify(public_key, message, signature),
             PQAlgorithm::MLDSA65 => {
                 let public_key = ml_dsa::VerifyingKey::<MlDsa65>::new_from_slice(public_key)
                     .map_err(|_| HybridSignError::InvalidPublicKey(ErrSection::PQ))?;
@@ -287,10 +280,8 @@ impl<'a> PQSignature<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::legacy_sign::DILITHIUM3_MAGIC_BYTES;
     use super::*;
     use base64::prelude::*;
-    use crystals_dilithium as dilithium;
 
     const TEST_SEED: [u8; 128] = [
         198, 44, 204, 124, 44, 49, 54, 122, 236, 122, 174, 6, 50, 107, 65, 214, 47, 51, 12, 251,
@@ -310,11 +301,10 @@ mod tests {
         "fwzNIUJZdlUfd81dyxFhpRU1ePtnhx3KuQzaUYRmYfc5vkU1S+7cgI/A9v7W7jE1SNp1DpX2YwF8K3Ef0RujCA==";
 
     #[test]
-    fn mldsa_keypair_is_deterministic_and_domain_separated() {
+    fn mldsa_keypair_is_deterministic() {
         let seed = Seed::new(SecretBox::new(TEST_SEED.to_vec().into()));
         let first = PQKeyPair::from_seed(&seed, PQAlgorithm::MLDSA65);
         let second = PQKeyPair::from_seed(&seed, PQAlgorithm::MLDSA65);
-        let legacy = PQKeyPair::from_seed(&seed, PQAlgorithm::Dilithium3);
         assert_eq!(first.public_key.len(), 1952);
         assert_eq!(first.secret_key.expose_secret().len(), 32);
         assert_eq!(first.public_key, second.public_key);
@@ -322,27 +312,11 @@ mod tests {
             first.secret_key.expose_secret(),
             second.secret_key.expose_secret()
         );
-        assert_ne!(first.public_key, legacy.public_key);
-        assert_ne!(
-            first.secret_key.expose_secret(),
-            seed.derive_32bytes_child_seed(Some(&DILITHIUM3_MAGIC_BYTES))
-                .expose_secret()
-        );
-
-        // Freeze legacy derivation behavior: same old context and expanded key encoding.
-        let legacy_seed = seed.derive_32bytes_child_seed(Some(&DILITHIUM3_MAGIC_BYTES));
-        let original =
-            dilithium::dilithium3::Keypair::generate(Some(legacy_seed.expose_secret())).unwrap();
-        assert_eq!(legacy.public_key, original.public.to_bytes());
-        assert_eq!(
-            legacy.secret_key.expose_secret(),
-            original.secret.to_bytes()
-        );
     }
 
     #[test]
     fn pq_signatures_roundtrip_and_reject_tampering() {
-        for algorithm in [PQAlgorithm::MLDSA65, PQAlgorithm::Dilithium3] {
+        for algorithm in [PQAlgorithm::MLDSA65, PQAlgorithm::SLHDSASHA2128F] {
             let keypair = PQKeyPair::from_seed(&Seed::generate(), algorithm);
             let signer = PQSignature::new(&keypair);
             for message in [&b""[..], &b"signed message"[..]] {
@@ -352,7 +326,7 @@ mod tests {
                     if algorithm == PQAlgorithm::MLDSA65 {
                         3309
                     } else {
-                        3293
+                        17088
                     }
                 );
                 assert!(
@@ -407,11 +381,6 @@ mod tests {
             !PQSignature::hash_and_verify(&other.algorithm, &other.public_key, message, &first)
                 .unwrap()
         );
-        let legacy = PQKeyPair::from_seed(&Seed::generate(), PQAlgorithm::Dilithium3);
-        assert!(
-            !PQSignature::hash_and_verify(&legacy.algorithm, &legacy.public_key, message, &first)
-                .unwrap()
-        );
     }
 
     #[test]
@@ -424,7 +393,7 @@ mod tests {
                     .is_err()
             );
         }
-        for length in [0, 1, 3293, 3308, 3310] {
+        for length in [0, 1, 17088, 3308, 3310] {
             assert!(
                 !PQSignature::verify(
                     &keypair.algorithm,
@@ -444,7 +413,7 @@ mod tests {
             )
             .unwrap()
         );
-        for algorithm in [PQAlgorithm::MLDSA65, PQAlgorithm::Dilithium3] {
+        for algorithm in [PQAlgorithm::MLDSA65, PQAlgorithm::SLHDSASHA2128F] {
             let malformed = PQKeyPair {
                 public_key: vec![],
                 secret_key: SecretBox::new(vec![0; 31].into()),

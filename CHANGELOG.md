@@ -18,10 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add Ed25519 + ML-DSA-65 using RustCrypto `ml-dsa` 0.1.2 with zeroization enabled, a distinct 32-byte seed-derivation domain, and hedged signing with context `SARE/ML-DSA-65/v1`. Preserve SARE's external SHA3-256 prehash; this is not HashML-DSA. The upstream implementation has not been independently audited.
 
 ### Changed
-- Write attached and detached signatures as compact v3 `SARESIGN` files. Legacy signatures remain readable. Encrypted files remain v2.
+- Write attached and detached signatures as compact v3 `SARESIGN` files. Legacy signatures remain readable for supported algorithms. Encrypted files remain v2.
 - Public-key exports no longer bundle validation certificates. Export them explicitly with `Certificate::export`; existing key fingerprints and master-key storage remain unchanged. See `docs/compact-format-v3.md` for wire details and compatibility.
-- Default newly generated keys to `X25519_MLKEM768`. Keep `X25519_KYBER768` selectable for legacy use and preserve existing Kyber key derivation, fingerprints and decryption. Existing keys are not converted; older clients need an upgrade to read ML-KEM keys and files.
-- Keep `ED25519_MLDSA65` selectable. Retain `ED25519_DILITHIUM3` for legacy keys, signing and verification without changing their derivation or identities. Existing restrictions on unbound legacy signatures remain in place.
+- Remove legacy Kyber768 and Dilithium3 and replace experimental SHRINCS with `ED25519_SLHDSASHA2128F` (SLH-DSA-SHA2-128f, FIPS 205). See [migration notes](README.md#removed-algorithms) before upgrading.
+- Replace `HybridKEMAlgorithm::from_string` and `HybridSignAlgorithm::from_string` with fallible `FromStr` implementations. Explicit unknown names now return errors instead of selecting defaults.
 - **Breaking API change:** PQ signing methods, attached/detached signing, and certificate creation/revocation now return `Result` so signing failures propagate through encryption and CLI operations rather than panicking.
 
 ### Security

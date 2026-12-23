@@ -42,12 +42,12 @@ struct GenerateMasterkey {
     #[argh(option)]
     validation_issuer: Option<String>,
 
-    /// hybrid KEM algorithm: X25519_MLKEM768 (default) or legacy X25519_KYBER768
+    /// hybrid KEM algorithm: X25519_MLKEM768 (default)
     #[argh(option)]
     hybrid_kem_algorithm: Option<String>,
 
     /// signing algorithm: ED25519_FNDSA512 (draft, default), ED25519_MLDSA65,
-    /// ED25519_FALCON512, ED25519_SHRINCS (experimental), or ED25519_DILITHIUM3 (legacy)
+    /// ED25519_FALCON512, or ED25519_SLHDSASHA2128F (FIPS 205)
     #[argh(option)]
     hybrid_sign_algorithm: Option<String>,
 }
@@ -256,18 +256,20 @@ impl MasterkeyCommand {
             ));
         }
         let masterkey = MasterKey::generate(
-            HybridKEMAlgorithm::from_string(
-                generate
-                    .hybrid_kem_algorithm
-                    .clone()
-                    .unwrap_or("".to_string()),
-            ),
-            HybridSignAlgorithm::from_string(
-                generate
-                    .hybrid_sign_algorithm
-                    .clone()
-                    .unwrap_or("".to_string()),
-            ),
+            generate
+                .hybrid_kem_algorithm
+                .as_deref()
+                .map(str::parse::<HybridKEMAlgorithm>)
+                .transpose()
+                .map_err(|e| SareCLIError::Unexpected(e.into()))?
+                .unwrap_or_default(),
+            generate
+                .hybrid_sign_algorithm
+                .as_deref()
+                .map(str::parse::<HybridSignAlgorithm>)
+                .transpose()
+                .map_err(|e| SareCLIError::Unexpected(e.into()))?
+                .unwrap_or_default(),
         );
 
         let fullchain_fingerprint = hex::encode_upper(masterkey.get_fullchain_public_fingerprint());

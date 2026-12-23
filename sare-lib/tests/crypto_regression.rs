@@ -65,7 +65,15 @@ fn asymmetric_roundtrip() {
 }
 
 #[test]
-fn kem_selection_defaults_to_mlkem_and_retains_legacy_kyber() {
+fn unsupported_algorithms_do_not_fall_back_to_defaults() {
+    assert!("X25519_KYBER768".parse::<HybridKEMAlgorithm>().is_err());
+    for name in ["ED25519_DILITHIUM3", "ED25519_SHRINCS"] {
+        assert!(name.parse::<HybridSignAlgorithm>().is_err());
+    }
+}
+
+#[test]
+fn kem_selection_defaults_to_mlkem() {
     use sare_lib::keys::KEMAlgorithm;
 
     assert_eq!(
@@ -73,65 +81,55 @@ fn kem_selection_defaults_to_mlkem_and_retains_legacy_kyber() {
         KEMAlgorithm::MLKEM768
     );
     assert_eq!(
-        HybridKEMAlgorithm::from_string("x25519_mlkem768".into()).kem_algorithm,
+        "x25519_mlkem768"
+            .parse::<HybridKEMAlgorithm>()
+            .unwrap()
+            .kem_algorithm,
         KEMAlgorithm::MLKEM768
-    );
-    assert_eq!(
-        HybridKEMAlgorithm::from_string("X25519_KYBER768".into()).kem_algorithm,
-        KEMAlgorithm::Kyber768
     );
 }
 
 #[test]
-fn mlkem_and_legacy_kyber_keys_survive_export_and_mixed_recipient_roundtrips() {
+fn mlkem_keys_survive_export_and_recipient_roundtrip() {
     use sare_lib::keys::KEMAlgorithm;
 
-    for sender_algorithm in ["X25519_MLKEM768", "X25519_KYBER768"] {
-        for recipient_algorithm in ["X25519_MLKEM768", "X25519_KYBER768"] {
-            let sender = MasterKey::generate(
-                HybridKEMAlgorithm::from_string(sender_algorithm.into()),
-                HybridSignAlgorithm::default(),
-            );
-            let recipient = MasterKey::generate(
-                HybridKEMAlgorithm::from_string(recipient_algorithm.into()),
-                HybridSignAlgorithm::default(),
-            );
-            let expected_algorithm = if recipient_algorithm == "X25519_KYBER768" {
-                KEMAlgorithm::Kyber768
-            } else {
-                KEMAlgorithm::MLKEM768
-            };
-            let mut exported = Vec::new();
-            recipient.export(None, &mut exported).unwrap();
-            let decoded = MasterKey::decode_pem(Cursor::new(exported)).unwrap();
-            assert_eq!(decoded.kem_algorithm, expected_algorithm);
-            let imported = MasterKey::import(decoded, None).unwrap();
-            assert_eq!(
-                recipient.get_fullchain_public_fingerprint(),
-                imported.get_fullchain_public_fingerprint()
-            );
-            assert_eq!(
-                imported.get_encryption_public_key().kem_algorithm,
-                expected_algorithm
-            );
+    let sender = MasterKey::generate(
+        HybridKEMAlgorithm::default(),
+        HybridSignAlgorithm::default(),
+    );
+    let recipient = MasterKey::generate(
+        HybridKEMAlgorithm::default(),
+        HybridSignAlgorithm::default(),
+    );
+    let mut exported = Vec::new();
+    recipient.export(None, &mut exported).unwrap();
+    let decoded = MasterKey::decode_pem(Cursor::new(exported)).unwrap();
+    assert_eq!(decoded.kem_algorithm, KEMAlgorithm::MLKEM768);
+    let imported = MasterKey::import(decoded, None).unwrap();
+    assert_eq!(
+        recipient.get_fullchain_public_fingerprint(),
+        imported.get_fullchain_public_fingerprint()
+    );
+    assert_eq!(
+        imported.get_encryption_public_key().kem_algorithm,
+        KEMAlgorithm::MLKEM768
+    );
 
-            let plaintext = b"mixed-generation recipient contents";
-            let mut encrypted = Vec::new();
-            Encryptor::new(sender)
-                .encrypt_with_recipient(
-                    Cursor::new(&plaintext[..]),
-                    &mut encrypted,
-                    &shared_public_key(&recipient),
-                    sare_lib::keys::EncryptionAlgorithm::XCHACHA20POLY1305,
-                )
-                .unwrap();
-            let mut output = Vec::new();
-            Decryptor::new(imported)
-                .decrypt_with_recipient(Cursor::new(encrypted), &mut output)
-                .unwrap();
-            assert_eq!(output, plaintext);
-        }
-    }
+    let plaintext = b"recipient contents";
+    let mut encrypted = Vec::new();
+    Encryptor::new(sender)
+        .encrypt_with_recipient(
+            Cursor::new(&plaintext[..]),
+            &mut encrypted,
+            &shared_public_key(&recipient),
+            sare_lib::keys::EncryptionAlgorithm::XCHACHA20POLY1305,
+        )
+        .unwrap();
+    let mut output = Vec::new();
+    Decryptor::new(imported)
+        .decrypt_with_recipient(Cursor::new(encrypted), &mut output)
+        .unwrap();
+    assert_eq!(output, plaintext);
 }
 
 #[test]
@@ -142,11 +140,11 @@ fn signature_selection_defaults_to_fndsa_and_retains_previous_algorithms() {
         (None, PQAlgorithm::FNDSA512),
         (Some("ed25519_fndsa512"), PQAlgorithm::FNDSA512),
         (Some("ed25519_mldsa65"), PQAlgorithm::MLDSA65),
-        (Some("ED25519_DILITHIUM3"), PQAlgorithm::Dilithium3),
+        (Some("ED25519_SLHDSASHA2128F"), PQAlgorithm::SLHDSASHA2128F),
         (Some("ed25519_falcon512"), PQAlgorithm::Falcon512),
     ] {
         let algorithm = name
-            .map(|name| HybridSignAlgorithm::from_string(name.into()))
+            .map(|name| name.parse::<HybridSignAlgorithm>().unwrap())
             .unwrap_or_default();
         let masterkey = MasterKey::generate(HybridKEMAlgorithm::default(), algorithm);
         assert_eq!(masterkey.get_signing_public_key().pq_algorithm, expected);
@@ -154,74 +152,69 @@ fn signature_selection_defaults_to_fndsa_and_retains_previous_algorithms() {
 }
 
 #[test]
-fn new_and_legacy_signing_keys_preserve_identity_and_verify_signatures() {
+fn signing_keys_preserve_identity_and_verify_signatures() {
     use sare_lib::{keys::PQAlgorithm, signing::Signing};
 
     for (name, expected) in [
         ("ED25519_MLDSA65", PQAlgorithm::MLDSA65),
         ("ED25519_FNDSA512", PQAlgorithm::FNDSA512),
-        ("ED25519_SHRINCS", PQAlgorithm::SHRINCS),
-        ("ED25519_DILITHIUM3", PQAlgorithm::Dilithium3),
+        ("ED25519_SLHDSASHA2128F", PQAlgorithm::SLHDSASHA2128F),
         ("ED25519_FALCON512", PQAlgorithm::Falcon512),
     ] {
-        for kem in ["X25519_MLKEM768", "X25519_KYBER768"] {
-            let original = MasterKey::generate(
-                HybridKEMAlgorithm::from_string(kem.into()),
-                HybridSignAlgorithm::from_string(name.into()),
-            );
-            let mut exported = Vec::new();
-            original.export(None, &mut exported).unwrap();
-            let decoded = MasterKey::decode_pem(Cursor::new(exported)).unwrap();
-            assert_eq!(decoded.pq_algorithm, expected);
-            let imported = MasterKey::import(decoded, None).unwrap();
-            assert_eq!(
-                original.get_fullchain_public_fingerprint(),
-                imported.get_fullchain_public_fingerprint()
-            );
-            assert_eq!(
-                shared_public_key(&imported)
-                    .fullchain_public_key
-                    .signature_public_key
-                    .pq_algorithm,
-                expected
-            );
-            let issuer_public = imported.get_signing_public_key();
-            let signer = Signing::new(imported);
-            let message = b"signature compatibility";
-            let detached = signer.sign_detached(message).unwrap();
-            assert_eq!(
-                detached
-                    .signature
-                    .signature_metadata
-                    .as_ref()
-                    .unwrap()
-                    .pq_algorithm,
-                expected
-            );
-            let encoded = detached.encode_with_magic_byte();
-            let decoded =
-                sare_lib::format::signature::SignatureHeaderFormat::decode_with_magic_byte(
-                    &encoded,
-                )
-                .unwrap();
-            assert!(Signing::verify_with_public_keys(&decoded, message, &issuer_public).unwrap());
-            assert!(!Signing::verify_detached(&decoded, b"changed message").unwrap());
-            let attached = signer.sign_attached(message).unwrap();
-            assert!(Signing::verify_attached(&attached).unwrap());
-
-            let mut relabeled = detached;
-            relabeled
+        let original = MasterKey::generate(
+            HybridKEMAlgorithm::default(),
+            name.parse::<HybridSignAlgorithm>().unwrap(),
+        );
+        let mut exported = Vec::new();
+        original.export(None, &mut exported).unwrap();
+        let decoded = MasterKey::decode_pem(Cursor::new(exported)).unwrap();
+        assert_eq!(decoded.pq_algorithm, expected);
+        let imported = MasterKey::import(decoded, None).unwrap();
+        assert_eq!(
+            original.get_fullchain_public_fingerprint(),
+            imported.get_fullchain_public_fingerprint()
+        );
+        assert_eq!(
+            shared_public_key(&imported)
+                .fullchain_public_key
+                .signature_public_key
+                .pq_algorithm,
+            expected
+        );
+        let issuer_public = imported.get_signing_public_key();
+        let signer = Signing::new(imported);
+        let message = b"signature compatibility";
+        let detached = signer.sign_detached(message).unwrap();
+        assert_eq!(
+            detached
                 .signature
                 .signature_metadata
-                .as_mut()
+                .as_ref()
                 .unwrap()
-                .pq_algorithm = if expected == PQAlgorithm::MLDSA65 {
-                PQAlgorithm::Dilithium3
-            } else {
-                PQAlgorithm::MLDSA65
-            };
-            assert!(!Signing::verify_detached(&relabeled, message).unwrap());
-        }
+                .pq_algorithm,
+            expected
+        );
+        let encoded = detached.encode_with_magic_byte();
+        let decoded =
+            sare_lib::format::signature::SignatureHeaderFormat::decode_with_magic_byte(&encoded)
+                .unwrap();
+        assert!(Signing::verify_with_public_keys(&decoded, message, &issuer_public).unwrap());
+        assert!(!Signing::verify_detached(&decoded, b"changed message").unwrap());
+        let attached = signer.sign_attached(message).unwrap();
+        assert!(Signing::verify_attached(&attached).unwrap());
+
+        let mut relabeled = detached;
+        relabeled
+            .signature
+            .signature_metadata
+            .as_mut()
+            .unwrap()
+            .pq_algorithm = if expected == PQAlgorithm::MLDSA65 {
+            PQAlgorithm::SLHDSASHA2128F
+        } else {
+            PQAlgorithm::MLDSA65
+        };
+        assert!(!Signing::verify_detached(&relabeled, message).unwrap());
     }
 }
 
@@ -233,15 +226,13 @@ fn all_signers_support_certificates_and_encrypted_files() {
     for signing in [
         "ED25519_FNDSA512",
         "ED25519_MLDSA65",
-        "ED25519_DILITHIUM3",
+        "ED25519_SLHDSASHA2128F",
         "ED25519_FALCON512",
     ] {
-        for kem in ["X25519_MLKEM768", "X25519_KYBER768"] {
-            keys.push(MasterKey::generate(
-                HybridKEMAlgorithm::from_string(kem.into()),
-                HybridSignAlgorithm::from_string(signing.into()),
-            ));
-        }
+        keys.push(MasterKey::generate(
+            HybridKEMAlgorithm::default(),
+            signing.parse::<HybridSignAlgorithm>().unwrap(),
+        ));
     }
     let issuer = Issuer::new("Issuer".into(), "issuer@example.com".into());
     for sender in &keys {

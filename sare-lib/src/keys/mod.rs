@@ -31,13 +31,14 @@ impl Default for HybridSignAlgorithm {
     }
 }
 
-impl HybridSignAlgorithm {
-    pub fn from_string(algo: String) -> Self {
-        match algo.to_ascii_uppercase().as_str() {
+impl std::str::FromStr for HybridSignAlgorithm {
+    type Err = &'static str;
+    fn from_str(algo: &str) -> Result<Self, Self::Err> {
+        Ok(match algo.to_ascii_uppercase().as_str() {
             "ED25519_FNDSA512" => HybridSignAlgorithm::default(),
-            "ED25519_SHRINCS" => HybridSignAlgorithm {
+            "ED25519_SLHDSASHA2128F" => HybridSignAlgorithm {
                 ec_algorithm: ECAlgorithm::Ed25519,
-                pq_algorithm: PQAlgorithm::SHRINCS,
+                pq_algorithm: PQAlgorithm::SLHDSASHA2128F,
             },
             "ED25519_MLDSA65" => HybridSignAlgorithm {
                 ec_algorithm: ECAlgorithm::Ed25519,
@@ -47,12 +48,8 @@ impl HybridSignAlgorithm {
                 ec_algorithm: ECAlgorithm::Ed25519,
                 pq_algorithm: PQAlgorithm::Falcon512,
             },
-            "ED25519_DILITHIUM3" => HybridSignAlgorithm {
-                ec_algorithm: ECAlgorithm::Ed25519,
-                pq_algorithm: PQAlgorithm::Dilithium3,
-            },
-            _ => HybridSignAlgorithm::default(),
-        }
+            _ => return Err("Unsupported signing algorithm"),
+        })
     }
 }
 
@@ -71,16 +68,13 @@ impl Default for HybridKEMAlgorithm {
     }
 }
 
-impl HybridKEMAlgorithm {
-    pub fn from_string(algo: String) -> Self {
-        match algo.to_ascii_uppercase().as_str() {
+impl std::str::FromStr for HybridKEMAlgorithm {
+    type Err = &'static str;
+    fn from_str(algo: &str) -> Result<Self, Self::Err> {
+        Ok(match algo.to_ascii_uppercase().as_str() {
             "X25519_MLKEM768" => HybridKEMAlgorithm::default(),
-            "X25519_KYBER768" => HybridKEMAlgorithm {
-                dh_algorithm: DHAlgorithm::X25519,
-                kem_algorithm: KEMAlgorithm::Kyber768,
-            },
-            _ => HybridKEMAlgorithm::default(),
-        }
+            _ => return Err("Unsupported KEM algorithm"),
+        })
     }
 }
 

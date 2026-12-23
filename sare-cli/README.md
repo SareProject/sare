@@ -1,48 +1,8 @@
 # SARE CLI
 
-![Crates.io Version](https://img.shields.io/crates/v/sare-cli)
-![Crates.io License](https://img.shields.io/crates/l/sare-cli)
-![Crates.io Size](https://img.shields.io/crates/size/sare-cli)
-![Crates.io Total Downloads](https://img.shields.io/crates/d/sare-cli)
+**I’m not a cryptographer. SARE is my personal, experimental project. It hasn’t had an independent security audit. Don’t use it for production security.**
 
-**THIS TOOL IS IN BETA. IT IS QUICKLY EVOLVING AND HAS NOT BEEN FULLY AUDITED FOR SECURITY.**
-
-A command-line tool to stay safe in the quantum age. Built on top of [sare-lib](https://github.com/SareProject/sare/tree/main/sare-lib), SARE CLI allows users to encrypt, decrypt, sign, and manage cryptographic keys and recipients using a standardized and quantum-safe hybrid approach.
-
----
-
-## Table of Contents
-
-- [Overview](#overview)
-    
-- [Installation](#installation)
-    
-- [Usage](#usage)
-    
-- [Commands](#commands)
-    
-- [Security Notice](#security-notice)
-    
-- [License](#license)
-    
-
----
-
-## Overview
-
-SARE CLI is built on top of of **sare-lib** with some additions like recipients/keys management database. It currently supports:
-
-- Hybrid encryption and decryption (symmetric and asymmetric)
-    
-- Detached digital signatures and verification
-    
-- Master key generation, inspection, and revocation
-    
-- Recipient management
-    
-- KDF-based symmetric encryption options
-
----
+`sare-cli` uses [`sare-lib`](../sare-lib/README.md) to encrypt and decrypt files, create and verify detached signatures, and manage keys and recipients.
 
 ## Installation
 
@@ -64,7 +24,7 @@ target/release/sare-cli
 
 ### Installation using cargo
 
-You can simply install using `cargo install`:
+Install from crates.io:
 
 ```
 cargo install sare-cli
@@ -110,6 +70,12 @@ sare-cli masterkey generate --hybrid-kem-algorithm X25519_MLKEM768 --hybrid-sign
 Omitting both options selects `X25519_MLKEM768` for encryption and
 `ED25519_FNDSA512` for signing (category 1, draft format). The example above
 selects category-3 ML-DSA-65 instead.
+
+For Ed25519 + SLH-DSA-SHA2-128f (FIPS 205), use:
+
+```sh
+sare-cli masterkey generate --hybrid-sign-algorithm ED25519_SLHDSASHA2128F
+```
 
 For opt-in Ed25519 + original Falcon-512 signing (category 1, not FN-DSA), use:
 
@@ -225,25 +191,14 @@ sare-cli revocation new --masterkey-id MASTER_KEY_ID
 
 Note: broadcasting revocations is not implemented yet since it requires the implementation of a keyserver first.
 
----
-
 ## Security Notice
 
-SARE is built to use **audited and standard cryptographic algorithms** at the low-level encryption, signing, and encapsulation layers.
-
-However, SARE itself still needs to be audited to be considered secure. Please use it at your own risk and do not use it for critical use cases.
-
-If you've found security vulnerabilities, please follow our security policy for reporting. Do not report them in the GitHub issues or announce them publicly until we have released a fix for the issue: [https://github.com/SareProject/sare/security/policy](https://github.com/SareProject/sare/security/policy)
-
----
+Report vulnerabilities privately through the [security policy](https://github.com/SareProject/sare/security/policy).
 
 ## Support
 
-If you want to help SARE grow, the best way is financially. Please check out our donation page: [https://sareproject.github.com/docs/support](https://sareproject.github.com/docs/support)
+[Donation page](https://sareproject.github.io/docs/support)
 
-But a share on social media, a star on our GitHub repo, or even a simple supporting message is enough motivation for us to keep going.
-
----
 ## License
 
-SARE CLI is released under a combination of the [MIT License](LICENSE-MIT) and the [Apache License](LICENSE-APACHE).
+SARE CLI is released under a combination of the [MIT License](../LICENSE-MIT) and the [Apache License](../LICENSE-APACHE).
