@@ -153,7 +153,7 @@ pub fn load_public_key_with_validation(
     path: &Path,
     directory: &Path,
 ) -> Result<SharedPublicKey, SareCLIError> {
-    let mut key = SharedPublicKey::from_pem(fs::read_to_string(path)?)?;
+    let mut key = SharedPublicKey::import(&sare_lib::read_object(File::open(path)?)?)?;
     let certificate_path =
         validation_path(directory, &key.fullchain_public_key.calculate_fingerprint());
     match File::open(certificate_path) {
@@ -175,7 +175,7 @@ pub fn validation_is_trusted(
         let path = directory
             .join("public_keys")
             .join(format!("PUB_{}.pem", association.public_key_id));
-        let key = SharedPublicKey::from_pem(fs::read_to_string(path)?)?;
+        let key = SharedPublicKey::import(&sare_lib::read_object(File::open(path)?)?)?;
         if certificate
             .verify_with_issuer(
                 &key.fullchain_public_key.signature_public_key,

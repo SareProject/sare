@@ -331,12 +331,12 @@ impl Certificate {
     }
 
     /// Import a PEM-encoded certificate from a reader
-    pub fn import<R: Read>(mut input: R) -> Result<Self, SareError> {
-        let mut pem_string = String::new();
-        input.read_to_string(&mut pem_string)?;
-
-        let pem =
-            sare_core::pem::parse(pem_string).map_err(|e| SareError::IoError(e.to_string()))?;
+    pub fn import<R: Read>(input: R) -> Result<Self, SareError> {
+        let bytes = crate::read_object(input)?;
+        if wire::has_prefix(&bytes) {
+            return Self::decode(&bytes);
+        }
+        let pem = sare_core::pem::parse(bytes).map_err(|e| SareError::IoError(e.to_string()))?;
         let certificate = Self::decode(pem.contents())?;
         let expected = match certificate.certificate.certificate_type {
             CertificateType::Validation(_) => sare_core::format::certificate::VALIDATION_PEM_TAG,

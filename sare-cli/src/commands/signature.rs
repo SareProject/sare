@@ -72,7 +72,7 @@ impl SignatureCommand {
     }
 
     fn verify(&self, verify: &VerifySignature) -> Result<(), SareCLIError> {
-        let signed_message = fs::read(&verify.sign_file)?;
+        let signed_message = sare_lib::read_object(fs::File::open(&verify.sign_file)?)?;
         let original_message = fs::read(&verify.original_file)?;
 
         let signature_header_format =

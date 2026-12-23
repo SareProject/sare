@@ -17,6 +17,24 @@ use sare_core::{
 
 pub const SARE_VERSION: u32 = sare_core::format::wire::VERSION;
 
+pub const MAX_IMPORT_BYTES: usize = if cfg!(feature = "legacy-bson") {
+    1024 * 1024
+} else {
+    128 * 1024
+};
+
+pub fn read_object(input: impl std::io::Read) -> Result<Vec<u8>, SareError> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    input
+        .take(MAX_IMPORT_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > MAX_IMPORT_BYTES {
+        return Err(SareError::Unexpected("Object exceeds import limit".into()));
+    }
+    Ok(bytes)
+}
+
 #[derive(Debug)]
 pub enum SareError {
     IoError(String),

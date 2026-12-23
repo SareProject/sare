@@ -20,6 +20,22 @@ fn generate_masterkey() -> MasterKey {
     )
 }
 
+#[test]
+fn bounded_import_stops_before_reading_the_entire_stream() {
+    let mut input = Cursor::new(vec![0; sare_lib::MAX_IMPORT_BYTES * 2]);
+    assert!(sare_lib::read_object(&mut input).is_err());
+    assert_eq!(input.position(), sare_lib::MAX_IMPORT_BYTES as u64 + 1);
+}
+
+#[test]
+fn duplicate_public_keys_are_rejected() {
+    let key = shared_public_key(&generate_masterkey());
+    let mut bytes = Vec::new();
+    key.export_armored(&mut bytes).unwrap();
+    key.export_armored(&mut bytes).unwrap();
+    assert!(SharedPublicKey::import(&bytes).is_err());
+}
+
 fn shared_public_key(masterkey: &MasterKey) -> SharedPublicKey {
     let mut buffer = Cursor::new(Vec::new());
     masterkey.export_public(&mut buffer).unwrap();

@@ -226,7 +226,7 @@ impl MasterkeyCommand {
             let path = common::prepare_sare_directory()?
                 .join("public_keys")
                 .join(format!("PUB_{}.pem", association.public_key_id));
-            let key = SharedPublicKey::import(&fs::read(path)?)?;
+            let key = SharedPublicKey::import(&sare_lib::read_object(fs::File::open(path)?)?)?;
             if hex::encode_upper(key.fullchain_public_key.calculate_fingerprint())
                 != association.public_key_id
             {

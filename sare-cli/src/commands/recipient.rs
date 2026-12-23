@@ -67,7 +67,7 @@ impl RecipientCommand {
     }
 
     fn add_recipient(&self, add: &AddRecipient) -> Result<(), SareCLIError> {
-        let key = fs::read(&add.key)?;
+        let key = sare_lib::read_object(fs::File::open(&add.key)?)?;
         let mut recipient_key = SharedPublicKey::import(&key)?;
         if let Some(path) = &add.validation_cert {
             recipient_key

@@ -10,7 +10,7 @@ use sare_core::kdf::{KDF, PKDF};
 use sare_core::pem;
 pub use sare_core::seed::Seed;
 use secrecy::{ExposeSecret, SecretBox, SecretString};
-use std::io::{BufReader, Read, Write};
+use std::io::{Read, Write};
 
 use crate::SareError;
 
@@ -179,10 +179,8 @@ impl MasterKey {
     }
 
     pub fn decode_pem<R: Read>(serialized_master_key: R) -> Result<SecretKeyFormat, SareError> {
-        let mut reader = BufReader::new(serialized_master_key);
-
-        let mut string_buf = String::new();
-        reader.read_to_string(&mut string_buf)?;
+        let string_buf = String::from_utf8(crate::read_object(serialized_master_key)?)
+            .map_err(|_| SareError::Unexpected("Invalid master key armor".into()))?;
         Ok(SecretKeyFormat::decode_pem(SecretString::from(string_buf))?)
     }
 
@@ -357,6 +355,11 @@ impl SharedPublicKey {
     }
 
     pub fn import(data: &[u8]) -> Result<Self, SareError> {
+        if data.len() > crate::MAX_IMPORT_BYTES {
+            return Err(SareError::Unexpected(
+                "Public key exceeds import limit".into(),
+            ));
+        }
         if sare_core::format::wire::has_prefix(data) {
             return Ok(Self::new(FullChainPublicKeyFormat::decode(data)?, None));
         }
@@ -377,7 +380,11 @@ impl SharedPublicKey {
     }
 
     pub fn from_pem(pem_data: String) -> Result<Self, SareError> {
-        // Parse all PEM blocks at once
+        if pem_data.len() > crate::MAX_IMPORT_BYTES {
+            return Err(SareError::Unexpected(
+                "Public key exceeds import limit".into(),
+            ));
+        }
         let all_pems =
             pem::parse_many(&pem_data).map_err(|e| SareError::Unexpected(e.to_string()))?;
 
@@ -386,7 +393,7 @@ impl SharedPublicKey {
 
         for block in all_pems {
             match block.tag() {
-                sare_core::format::keys::FULLCHAIN_PUBLIC_KEY_PEM_TAG => {
+                FULLCHAIN_PUBLIC_KEY_PEM_TAG if fullchain_public_key.is_none() => {
                     fullchain_public_key =
                         Some(if sare_core::format::wire::has_prefix(block.contents()) {
                             FullChainPublicKeyFormat::decode(block.contents())?
@@ -403,10 +410,16 @@ impl SharedPublicKey {
                             }
                         });
                 }
-                sare_core::format::certificate::VALIDATION_PEM_TAG => {
+                sare_core::format::certificate::VALIDATION_PEM_TAG
+                    if validation_certificate.is_none() =>
+                {
                     validation_certificate = Some(Certificate::decode(block.contents())?)
                 }
-                _ => {}
+                _ => {
+                    return Err(SareError::Unexpected(
+                        "Unexpected public key bundle entry".into(),
+                    ));
+                }
             }
         }
 
