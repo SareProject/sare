@@ -20,6 +20,6 @@ default = []
 legacy-bson = ["sare-core/legacy-bson"]
 
 [dependencies]
-sare-core = { version = "0.3.0", default-features = false }
+sare-core = { path = "../sare-core", version = "0.3.0", default-features = false }
 secrecy = "0.10.3"
 tempfile = "3.27.0"

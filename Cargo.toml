@@ -6,9 +6,3 @@ members = [
     "sare-lib",
     "sare-cli",
 ]
-
-# While the crates are developed in lockstep inside this repository,
-# the published versions must not shadow the local ones
-[patch.crates-io]
-sare-core = { path = "sare-core" }
-sare-lib = { path = "sare-lib" }
