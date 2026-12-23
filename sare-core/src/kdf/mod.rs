@@ -92,12 +92,24 @@ impl<'a> HKDF<'a> {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum PKDFAlgorithm {
     Scrypt(u8, u32, u32),
+    #[serde(skip_deserializing)]
+    Argon2id(u32, u32, u32),
 }
 
 impl PKDFAlgorithm {
     /// Bound the combined memory and CPU costs before processing untrusted parameters
     pub fn validate(&self) -> Result<(), KDFError> {
         match self {
+            PKDFAlgorithm::Argon2id(memory_kib, passes, lanes) => {
+                if !(16384..=262144).contains(memory_kib)
+                    || !(1..=16).contains(passes)
+                    || !(1..=16).contains(lanes)
+                    || memory_kib * passes > 2 * 1024 * 1024
+                {
+                    return Err(KDFError::InvalidParams);
+                }
+                Ok(())
+            }
             PKDFAlgorithm::Scrypt(log_n, r, p) => {
                 if *log_n > 20 || *r == 0 || *r > 1024 || *p == 0 || *p > 16 {
                     return Err(KDFError::InvalidParams);
@@ -149,10 +161,23 @@ impl<'a> PKDF<'a> {
     */
 
     pub fn derive_key(&self, key_length: usize) -> Result<SecretBox<[u8]>, KDFError> {
+        self.algorithm.validate()?;
         match &self.algorithm {
+            PKDFAlgorithm::Argon2id(memory_kib, passes, lanes) => {
+                use argon2::{Algorithm, Argon2, Params, Version};
+                if self.salt.len() != PKDF_SALT_LEN {
+                    return Err(KDFError::InvalidParams);
+                }
+                let params = Params::new(*memory_kib, *passes, *lanes, Some(key_length))
+                    .map_err(|_| KDFError::InvalidParams)?;
+                let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
+                let mut output = vec![0; key_length];
+                argon2
+                    .hash_password_into(self.input_data.expose_secret(), &self.salt, &mut output)
+                    .map_err(|_| KDFError::InvalidParams)?;
+                Ok(SecretBox::new(output.into()))
+            }
             PKDFAlgorithm::Scrypt(n, r, p) => {
-                self.algorithm.validate()?;
-
                 let params = scrypt::Params::new(*n, *r, *p)?;
 
                 let mut output = vec![0u8; key_length];

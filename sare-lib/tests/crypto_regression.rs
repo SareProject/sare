@@ -21,6 +21,29 @@ fn generate_masterkey() -> MasterKey {
 }
 
 #[test]
+fn default_v4_password_key_matches_argon2id_reference() {
+    use sare_core::kdf::PKDF;
+    use sare_lib::keys::{PKDFMetadataFormat, RECOMMENDED_PKDF_PARAMS};
+    use secrecy::ExposeSecret;
+    let metadata = PKDFMetadataFormat {
+        pkdf_algorithm: RECOMMENDED_PKDF_PARAMS,
+        pkdf_salt: (0..16).collect(),
+    };
+    let decoded = PKDFMetadataFormat::decode(&metadata.encode().unwrap()).unwrap();
+    let password = SecretBox::new(b"sare test password".to_vec().into());
+    let key = PKDF::new(&password, decoded.pkdf_salt, decoded.pkdf_algorithm)
+        .derive_key(32)
+        .unwrap();
+    assert_eq!(
+        key.expose_secret(),
+        &[
+            249, 198, 249, 164, 158, 177, 134, 129, 134, 118, 123, 214, 90, 169, 147, 78, 27, 119,
+            92, 30, 43, 128, 139, 184, 254, 17, 13, 62, 26, 48, 63, 201
+        ]
+    );
+}
+
+#[test]
 fn bounded_import_stops_before_reading_the_entire_stream() {
     let mut input = Cursor::new(vec![0; sare_lib::MAX_IMPORT_BYTES * 2]);
     assert!(sare_lib::read_object(&mut input).is_err());
@@ -967,23 +990,38 @@ fn validation_certificate_verifies_with_its_known_issuer() {
 #[test]
 #[cfg(feature = "legacy-bson")]
 fn version_one_symmetric_files_remain_readable() {
-    use sare_lib::format::header::HeaderFormat;
+    use sare_core::kdf::PKDF;
+    use sare_lib::format::header::{HeaderFormat, HeaderMetadataFormat};
+    use sare_lib::keys::{EncryptionAlgorithm, EncryptionMetadataFormat, PKDFMetadataFormat};
 
     let passphrase = SecretBox::new(b"passphrase".to_vec().into());
-    let pkdf = Encryptor::get_pkdf(&passphrase, TEST_PKDF_PARAMS, 1);
-    let mut encrypted = Vec::new();
-    Encryptor::encrypt_with_passphrase(
-        &b"legacy contents"[..],
-        &mut encrypted,
-        pkdf,
-        sare_lib::keys::EncryptionAlgorithm::XCHACHA20POLY1305,
-    )
-    .unwrap();
-    let header_bytes = HeaderFormat::separate_header(&mut Cursor::new(&encrypted)).unwrap();
-    let mut header = HeaderFormat::decode(&header_bytes).unwrap();
-    header.version = 1;
+    let salt = vec![42; 8];
+    let key = PKDF::new(&passphrase, salt.clone(), TEST_PKDF_PARAMS)
+        .derive_key(32)
+        .unwrap();
+    let algorithm = EncryptionAlgorithm::XCHACHA20POLY1305;
+    let encryptor = sare_core::encryption::Encryptor::new(key, algorithm);
+    let header = HeaderFormat {
+        version: 1,
+        signature: None,
+        metadata: HeaderMetadataFormat {
+            comment: None,
+            signature_metadata: None,
+            encryption_metadata: EncryptionMetadataFormat {
+                encryption_algorithm: algorithm,
+                nonce: Some(encryptor.nonce.clone()),
+                kem_metadata: None,
+                pkdf_metadata: Some(PKDFMetadataFormat {
+                    pkdf_salt: salt,
+                    pkdf_algorithm: TEST_PKDF_PARAMS,
+                }),
+            },
+        },
+    };
     let mut legacy = header.encode().unwrap();
-    legacy.extend_from_slice(&encrypted[header_bytes.len()..]);
+    encryptor
+        .encrypt(&b"legacy contents"[..], &mut legacy)
+        .unwrap();
     let mut output = Vec::new();
     Decryptor::decrypt_with_passphrase(
         SecretBox::new(b"passphrase".to_vec().into()),

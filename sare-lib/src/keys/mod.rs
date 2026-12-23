@@ -14,7 +14,7 @@ use std::io::{Read, Write};
 
 use crate::SareError;
 
-pub const RECOMMENDED_PKDF_PARAMS: PKDFAlgorithm = PKDFAlgorithm::Scrypt(17, 8, 12);
+pub const RECOMMENDED_PKDF_PARAMS: PKDFAlgorithm = PKDFAlgorithm::Argon2id(65536, 3, 4);
 
 #[derive(Clone, Copy)]
 pub struct HybridSignAlgorithm {

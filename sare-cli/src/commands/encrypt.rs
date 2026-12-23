@@ -101,6 +101,7 @@ impl EncryptCommand {
         let scaling_factor = sym.kdf_scaling_factor.unwrap_or(1);
         let kdf_algo = match keys::RECOMMENDED_PKDF_PARAMS {
             PKDFAlgorithm::Scrypt(..) => "scrypt",
+            PKDFAlgorithm::Argon2id(..) => "Argon2id",
         };
 
         let pkdf = Encryptor::get_pkdf(

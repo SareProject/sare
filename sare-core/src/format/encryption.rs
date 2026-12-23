@@ -34,14 +34,17 @@ pub struct PKDFMetadataFormat {
 impl PKDFMetadataFormat {
     pub fn encode(&self) -> Result<Vec<u8>, super::FormatError> {
         use sare_format::Field::*;
-        let PKDFAlgorithm::Scrypt(log_n, r, p) = self.pkdf_algorithm;
         self.validate()?;
+        let (id, cost, work, parallelism) = match self.pkdf_algorithm {
+            PKDFAlgorithm::Scrypt(log_n, r, p) => (1, u32::from(log_n), r, p),
+            PKDFAlgorithm::Argon2id(memory_kib, passes, lanes) => (2, memory_kib, passes, lanes),
+        };
         Ok(sare_format::encode(&[
-            Number(1, 1),
+            Number(1, id),
             Bytes(2, &self.pkdf_salt),
-            Number(3, log_n.into()),
-            Number(4, r.into()),
-            Number(5, p.into()),
+            Number(3, cost.into()),
+            Number(4, work.into()),
+            Number(5, parallelism.into()),
         ])?)
     }
 
@@ -49,11 +52,11 @@ impl PKDFMetadataFormat {
         use sare_format::{Error, Field::*};
         let fields = sare_format::Fields::decode(input)?;
         let [
-            Number(1, 1),
+            Number(1, id),
             Bytes(2, salt),
-            Number(3, log_n),
-            Number(4, r),
-            Number(5, p),
+            Number(3, cost),
+            Number(4, work),
+            Number(5, parallelism),
         ] = fields.as_slice()
         else {
             return Err(Error::InvalidField.into());
@@ -61,13 +64,23 @@ impl PKDFMetadataFormat {
         if salt.len() != PKDF_SALT_LEN {
             return Err(Error::InvalidLength.into());
         }
+        let work = (*work).try_into().map_err(|_| Error::InvalidField)?;
+        let parallelism = (*parallelism).try_into().map_err(|_| Error::InvalidField)?;
         let metadata = Self {
             pkdf_salt: salt.to_vec(),
-            pkdf_algorithm: PKDFAlgorithm::Scrypt(
-                (*log_n).try_into().map_err(|_| Error::InvalidField)?,
-                (*r).try_into().map_err(|_| Error::InvalidField)?,
-                (*p).try_into().map_err(|_| Error::InvalidField)?,
-            ),
+            pkdf_algorithm: match id {
+                1 => PKDFAlgorithm::Scrypt(
+                    (*cost).try_into().map_err(|_| Error::InvalidField)?,
+                    work,
+                    parallelism,
+                ),
+                2 => PKDFAlgorithm::Argon2id(
+                    (*cost).try_into().map_err(|_| Error::InvalidField)?,
+                    work,
+                    parallelism,
+                ),
+                _ => return Err(Error::InvalidField.into()),
+            },
         };
         metadata.validate()?;
         Ok(metadata)
@@ -90,6 +103,28 @@ mod tests {
     use sare_format::Field::*;
 
     #[test]
+    fn argon2id_rejects_unsupported_costs_before_derivation() {
+        for (memory, passes, lanes) in [
+            (16383, 3, 4),
+            (262145, 1, 1),
+            (65536, 0, 4),
+            (65536, 3, 17),
+            (262144, 16, 1),
+            (u64::MAX, 1, 1),
+        ] {
+            let bytes = sare_format::encode(&[
+                Number(1, 2),
+                Bytes(2, &[0; 16]),
+                Number(3, memory),
+                Number(4, passes),
+                Number(5, lanes),
+            ])
+            .unwrap();
+            assert!(PKDFMetadataFormat::decode(&bytes).is_err());
+        }
+    }
+
+    #[test]
     fn v4_scrypt_requires_a_128_bit_salt() {
         let metadata = PKDFMetadataFormat {
             pkdf_algorithm: PKDFAlgorithm::Scrypt(17, 8, 12),
@@ -105,7 +140,8 @@ mod tests {
                 Number(3, 17),
                 Number(4, 8),
                 Number(5, 12),
-            ]).unwrap();
+            ])
+            .unwrap();
             assert!(PKDFMetadataFormat::decode(&bytes).is_err());
         }
     }
