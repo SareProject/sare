@@ -17,7 +17,7 @@ categories = ["cryptography", "command-line-utilities", "development-tools"]
 
 [features]
 default = []
-legacy-bson = ["dep:bson"]
+legacy-bson = ["dep:bson", "dep:byteorder"]
 
 [dependencies]
 minicbor = { version = "2.3.1", features = ["alloc"] }
@@ -25,7 +25,7 @@ aead = "0.6.1"
 aes-kw = "0.3.1"
 argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "zeroize"] }
 bson = { optional = true, version = "3.1.0", features = ["serde"] }
-byteorder = "1.5.1"
+byteorder = { version = "1.5.1", optional = true }
 chacha20poly1305 = "0.11.0"
 ed25519-compact = "2.6.1"
 # 0.4 removed original Falcon and changed the prospective FN-DSA format.
