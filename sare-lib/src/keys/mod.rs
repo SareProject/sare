@@ -386,7 +386,7 @@ impl SharedPublicKey {
                         });
                 }
                 sare_core::format::certificate::VALIDATION_PEM_TAG => {
-                    validation_certificate = Some(Certificate::decode_bson(block.contents())?)
+                    validation_certificate = Some(Certificate::decode(block.contents())?)
                 }
                 _ => {}
             }

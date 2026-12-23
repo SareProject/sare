@@ -131,7 +131,7 @@ fn explicit_validation_is_separate_and_recipient_import_needs_no_private_key_pro
         .path()
         .join(format!(".sare/validations/VALID_{subject_fingerprint}.asc"));
     let certificate = Certificate::import(fs::File::open(&certificate_path).unwrap()).unwrap();
-    assert_eq!(certificate.signature.version, 3);
+    assert_eq!(certificate.signature.version, 4);
     assert_eq!(certificate.certificate.issuer.name, "Issuer");
     let issuer_public =
         SharedPublicKey::from_pem(fs::read_to_string(&issuer_public_path).unwrap()).unwrap();

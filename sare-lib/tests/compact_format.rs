@@ -152,24 +152,16 @@ fn certificates_are_separate_compact_and_deduplicate_signer_keys() {
 
     let pem = export(&certificate);
     let block = sare_core::pem::parse(&pem).unwrap();
-    let wire = document(block.contents());
-    assert!(wire.get("ec_public_key").is_none());
-    assert!(wire.get("pq_public_key").is_none());
-    assert!(wire.get("fullchain_fingerprint").is_none());
-    assert!(
-        wire.get_document("signatures")
-            .unwrap()
-            .get_binary_generic("pq")
-            .is_ok()
-    );
-    let payload = document(wire.get_binary_generic("payload").unwrap());
+    let public = signer.get_fullchain_public_key().encode().unwrap();
     assert_eq!(
-        payload
-            .get_binary_generic("subject_fingerprint")
-            .unwrap()
-            .len(),
-        32
+        block
+            .contents()
+            .windows(public.len())
+            .filter(|window| *window == public)
+            .count(),
+        1
     );
+    assert!(block.contents().len() < 3100);
     assert!(pem.len() < 5500);
     let imported = Certificate::import(Cursor::new(&pem)).unwrap();
     assert!(
@@ -200,49 +192,27 @@ fn certificate_authentication_covers_payload_issuer_keys_and_version() {
     let cert = Certificate::new_validation(signer.clone(), &subject, Some(200), &issuer()).unwrap();
     let encoded = export(&cert);
     let pem = sare_core::pem::parse(&encoded).unwrap();
-    let baseline = document(pem.contents());
-
-    let mut bad = baseline.clone();
-    bad.insert("format_version", 4);
-    assert!(Certificate::decode_bson(&encode(&bad)).is_err());
-    let mut bad = baseline.clone();
-    let mut payload = document(bad.get_binary_generic("payload").unwrap());
-    payload.insert("expires_at", 300i64);
-    bad.insert(
-        "payload",
-        bson::Binary {
-            subtype: bson::spec::BinarySubtype::Generic,
-            bytes: encode(&payload),
-        },
-    );
-    let changed = Certificate::decode_bson(&encode(&bad)).unwrap();
+    let mut bad = pem.contents().to_vec();
+    bad[5] = 5;
+    assert!(Certificate::decode(&bad).is_err());
+    let mut changed = Certificate::decode(pem.contents()).unwrap();
+    changed.certificate.expiry_date = Some(300);
+    changed.signature.signature.message = Some(changed.certificate.encode().unwrap());
+    let changed = Certificate::import(Cursor::new(export(&changed))).unwrap();
     assert!(
         !changed
             .verify_with_issuer(&signer.get_signing_public_key(), 100)
             .unwrap()
     );
-
-    let mut bad = baseline.clone();
-    let other = key().get_fullchain_public_key();
-    let mut wire = document(&other.encode_bson());
-    // Preserve the signing keys but replace the encryption keys. The signer
-    // fingerprint in the authenticated transcript must detect this substitution.
-    wire.insert(
-        "signing",
-        baseline
-            .get_document("signer_public_key")
-            .unwrap()
-            .get_document("signing")
-            .unwrap()
-            .clone(),
-    );
-    bad.insert("signer_public_key", wire);
-    assert!(
-        !Certificate::decode_bson(&encode(&bad))
-            .unwrap()
-            .verify()
-            .unwrap()
-    );
+    let mut bad = pem.contents().to_vec();
+    let old = signer.get_encryption_public_key().encode().unwrap();
+    let offset = bad
+        .windows(old.len())
+        .position(|window| window == old)
+        .unwrap();
+    bad[offset..offset + old.len()]
+        .copy_from_slice(&key().get_encryption_public_key().encode().unwrap());
+    assert!(!Certificate::decode(&bad).unwrap().verify().unwrap());
 
     let mut mutated = cert.clone();
     mutated.certificate.expiry_date = Some(999);
