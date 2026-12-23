@@ -1,9 +1,10 @@
-#![cfg(feature = "legacy-bson")]
 use std::io::Cursor;
 
+use sare_core::format::{certificate::*, signature::*};
+#[cfg(feature = "legacy-bson")]
 use sare_core::{
     bson,
-    format::{EncodablePublic, certificate::*, keys::*, signature::*},
+    format::{EncodablePublic, keys::*},
 };
 use sare_lib::{
     certificate::Certificate,
@@ -25,14 +26,17 @@ fn export(certificate: &Certificate) -> Vec<u8> {
     certificate.export(&mut bytes).unwrap();
     bytes
 }
+#[cfg(feature = "legacy-bson")]
 fn document(data: &[u8]) -> bson::Document {
     bson::de::deserialize_from_slice(data).unwrap()
 }
+#[cfg(feature = "legacy-bson")]
 fn encode(document: &bson::Document) -> Vec<u8> {
     bson::ser::serialize_to_vec(document).unwrap()
 }
 
 #[test]
+#[cfg(feature = "legacy-bson")]
 fn public_keys_are_small_binary_versioned_and_keep_legacy_fingerprints() {
     let master = key();
     let fullchain = master.get_fullchain_public_key();
@@ -111,6 +115,7 @@ fn public_keys_are_small_binary_versioned_and_keep_legacy_fingerprints() {
 }
 
 #[test]
+#[cfg(feature = "legacy-bson")]
 fn compact_keys_reject_unknown_versions_and_malformed_content() {
     let master = key();
     let fullchain = master.get_fullchain_public_key();
@@ -230,6 +235,7 @@ fn certificate_authentication_covers_payload_issuer_keys_and_version() {
 }
 
 #[test]
+#[cfg(feature = "legacy-bson")]
 fn legacy_v2_certificates_and_bundles_still_verify_without_rewriting_them() {
     let signer = key();
     let subject = key();
@@ -271,7 +277,8 @@ fn legacy_v2_certificates_and_bundles_still_verify_without_rewriting_them() {
 #[test]
 fn malformed_certificates_fail_without_panicking_and_protocols_do_not_mix() {
     for bytes in [&b""[..], &b"not BSON"[..], &b"\x05\x00\x00\x00\x00"[..]] {
-        assert!(Certificate::decode_bson(bytes).is_err());
+        assert!(Certificate::decode(bytes).is_err());
+        #[cfg(feature = "legacy-bson")]
         assert!(CertificateFormat::decode_bson(bytes).is_err());
     }
     let signer = key();
@@ -291,10 +298,11 @@ fn malformed_certificates_fail_without_panicking_and_protocols_do_not_mix() {
     ));
     assert!(Certificate::import(Cursor::new(mistagged)).is_err());
     let general = Signing::new(signer).sign_detached(b"message").unwrap();
-    assert!(Certificate::decode_bson(&general.encode_with_magic_byte()).is_err());
+    assert!(Certificate::decode(&general.encode_with_magic_byte()).is_err());
 }
 
 #[test]
+#[cfg(feature = "legacy-bson")]
 fn compact_signatures_preserve_identity_and_read_legacy_files() {
     let master = key();
     let public = master.get_signing_public_key();

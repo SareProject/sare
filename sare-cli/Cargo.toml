@@ -22,7 +22,7 @@ path = "src/main.rs"
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [features]
-default = ["legacy-bson"]
+default = []
 legacy-bson = ["sare-lib/legacy-bson"]
 
 [dependencies]

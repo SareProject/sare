@@ -16,7 +16,7 @@ categories = ["cryptography", "command-line-utilities", "development-tools"]
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [features]
-default = ["legacy-bson"]
+default = []
 legacy-bson = ["dep:bson"]
 
 [dependencies]
