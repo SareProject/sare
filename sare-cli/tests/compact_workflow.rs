@@ -116,6 +116,33 @@ fn explicit_validation_is_separate_and_recipient_import_needs_no_private_key_pro
         .keys()
         .next()
         .unwrap();
+    let binary = home.path().join("issuer.sare");
+    let armored = home.path().join("issuer.pem");
+    for path in [&binary, &armored] {
+        let mut args = vec![
+            "masterkey",
+            "export",
+            issuer_id,
+            "--public",
+            path.to_str().unwrap(),
+        ];
+        if path == &armored {
+            args.push("--armor");
+        }
+        let output = success(run(home.path(), &args, ""));
+        assert!(!output.contains("Mnemonic"));
+        let key = SharedPublicKey::import(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(
+            hex::encode_upper(key.fullchain_public_key.calculate_fingerprint()),
+            fingerprint(&issuer_public_path)
+        );
+    }
+    assert!(fs::read(binary).unwrap().starts_with(b"SARE\0\x04"));
+    assert!(
+        fs::read_to_string(armored)
+            .unwrap()
+            .starts_with("-----BEGIN")
+    );
     let output = generate(
         home.path(),
         &["--validation-issuer", issuer_id],

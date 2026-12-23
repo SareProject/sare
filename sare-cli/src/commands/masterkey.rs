@@ -1,4 +1,4 @@
-use std::{fs, io::Cursor, time::Duration};
+use std::{fs, io::Cursor, path::PathBuf, time::Duration};
 
 use argh::FromArgs;
 use colored::*;
@@ -6,7 +6,7 @@ use indicatif::ProgressBar;
 use sare_lib::{
     certificate::Certificate,
     format::certificate::Issuer,
-    keys::{HybridKEMAlgorithm, HybridSignAlgorithm, MasterKey},
+    keys::{HybridKEMAlgorithm, HybridSignAlgorithm, MasterKey, SharedPublicKey},
 };
 use secrecy::{ExposeSecret, SecretBox};
 
@@ -71,6 +71,10 @@ struct ExportMasterkey {
     /// masterkey id
     #[argh(positional)]
     masterkey_id: Option<String>,
+    #[argh(option, description = "write the public key to a new file")]
+    public: Option<PathBuf>,
+    #[argh(switch, description = "use PEM armor for the public key")]
+    armor: bool,
 }
 
 #[derive(FromArgs, Debug)]
@@ -210,6 +214,38 @@ impl MasterkeyCommand {
     }
 
     fn masterkey_info(&self, info: &ExportMasterkey) -> Result<(), SareCLIError> {
+        if let Some(destination) = &info.public {
+            let id = info.masterkey_id.as_ref().ok_or_else(|| {
+                SareCLIError::Unexpected("Public export requires a master key ID".into())
+            })?;
+            let database = SareDB::import_from_json_file()?;
+            let association = database
+                .key_associations
+                .get(&id.to_ascii_uppercase())
+                .ok_or_else(|| SareCLIError::Unexpected("Unknown master key ID".into()))?;
+            let path = common::prepare_sare_directory()?
+                .join("public_keys")
+                .join(format!("PUB_{}.pem", association.public_key_id));
+            let key = SharedPublicKey::import(&fs::read(path)?)?;
+            if hex::encode_upper(key.fullchain_public_key.calculate_fingerprint())
+                != association.public_key_id
+            {
+                return Err(SareCLIError::Unexpected(
+                    "Public key fingerprint mismatch".into(),
+                ));
+            }
+            let mut bytes = Vec::new();
+            if info.armor {
+                key.export_armored(&mut bytes)?;
+            } else {
+                key.export(&mut bytes)?;
+            }
+            common::write_private_file(destination, &bytes)?;
+            return Ok(());
+        }
+        if info.armor {
+            return Err(SareCLIError::Unexpected("--armor requires --public".into()));
+        }
         let masterkey = common::get_master_key_from_cli(&info.masterkey_id)?;
 
         let key_id = hex::encode_upper(masterkey.get_fullchain_private_fingerprint());
@@ -307,7 +343,7 @@ impl MasterkeyCommand {
 
         // Export public key
         let mut public_buffer = Cursor::new(Vec::new());
-        sare_lib::keys::SharedPublicKey::new(masterkey.get_fullchain_public_key(), None)
+        SharedPublicKey::new(masterkey.get_fullchain_public_key(), None)
             .export_armored(&mut public_buffer)?;
         let validation = if let Some(issuer_id) = &generate.validation_issuer {
             let issuer_masterkey =
